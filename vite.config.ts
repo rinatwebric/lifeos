@@ -15,6 +15,22 @@ export default defineConfig({
     port: 5173,
     strictPort: false,
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return;
+          if (id.includes("@supabase")) return "supabase";
+          if (id.includes("@tanstack")) return "query";
+          if (id.includes("recharts")) return "charts";
+          if (id.includes("react-hook-form") || id.includes("@hookform") || id.includes("zod")) {
+            return "forms";
+          }
+          if (id.includes("react")) return "react";
+        },
+      },
+    },
+  },
   test: {
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],

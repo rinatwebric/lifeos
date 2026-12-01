@@ -1,8 +1,6 @@
 import { createBrowserRouter, RouterProvider } from "react-router-dom";
 
 import { AppLayout } from "@/components/layout/AppLayout";
-import { AnalyticsPage } from "@/features/analytics/AnalyticsPage";
-import { AssistantPage } from "@/features/assistant/AssistantPage";
 import { CheckEmailPage } from "@/features/auth/CheckEmailPage";
 import { RedirectIfAuthed, RequireAuth } from "@/features/auth/RequireAuth";
 import { ResetPasswordPage } from "@/features/auth/ResetPasswordPage";
@@ -16,8 +14,6 @@ import { GoalDetailPage } from "@/features/goals/GoalDetailPage";
 import { GoalsPage } from "@/features/goals/GoalsPage";
 import { HabitsPage } from "@/features/habits/HabitsPage";
 import { NotFoundPage } from "@/features/misc/NotFoundPage";
-import { PlannerPage } from "@/features/planner/PlannerPage";
-import { SettingsPage } from "@/features/settings/SettingsPage";
 import { TasksPage } from "@/features/tasks/TasksPage";
 
 import { RouteErrorPage } from "./RouteErrorPage";
@@ -94,11 +90,35 @@ const router = createBrowserRouter([
       { path: "goals", element: <GoalsPage /> },
       { path: "goals/:id", element: <GoalDetailPage /> },
       { path: "tasks", element: <TasksPage /> },
-      { path: "planner", element: <PlannerPage /> },
+      {
+        path: "planner",
+        lazy: async () => {
+          const { PlannerPage } = await import("@/features/planner/PlannerPage");
+          return { Component: PlannerPage };
+        },
+      },
       { path: "habits", element: <HabitsPage /> },
-      { path: "analytics", element: <AnalyticsPage /> },
-      { path: "assistant", element: <AssistantPage /> },
-      { path: "settings", element: <SettingsPage /> },
+      {
+        path: "analytics",
+        lazy: async () => {
+          const { AnalyticsPage } = await import("@/features/analytics/AnalyticsPage");
+          return { Component: AnalyticsPage };
+        },
+      },
+      {
+        path: "assistant",
+        lazy: async () => {
+          const { AssistantPage } = await import("@/features/assistant/AssistantPage");
+          return { Component: AssistantPage };
+        },
+      },
+      {
+        path: "settings",
+        lazy: async () => {
+          const { SettingsPage } = await import("@/features/settings/SettingsPage");
+          return { Component: SettingsPage };
+        },
+      },
     ],
   },
   {
