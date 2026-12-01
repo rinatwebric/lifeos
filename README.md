@@ -118,7 +118,7 @@ http://localhost:5173. Без заполненного `.env.local` прилож
 
 ## Качество
 
-- **893 unit-теста** в 95 файлах: доменные функции, хуки, компоненты, i18n, Edge Function.
+- **905 unit-теста** в 96 файлах: доменные функции, хуки, компоненты, i18n, Edge Function.
 - **E2E Playwright:** auth, goals, tasks, dashboard, planner, habits, i18n; live-тесты
   требуют отдельного e2e-пользователя и скипаются без секретов.
 - **CI:** GitHub Actions на каждый push в `main` — `typecheck`, `test`, `build`.

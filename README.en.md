@@ -101,7 +101,7 @@ AI provider keys and `service_role` stay in the Supabase Edge Function environme
 
 ## Quality
 
-- **893 unit tests** across 95 files: domain logic, hooks, components, i18n, Edge Function.
+- **905 unit tests** across 96 files: domain logic, hooks, components, i18n, Edge Function.
 - **Playwright E2E:** auth, goals, tasks, dashboard, planner, habits, i18n; live specs need
   a dedicated e2e user and are skipped without secrets.
 - **CI:** GitHub Actions on every push to `main` — `typecheck`, `test`, `build`.
