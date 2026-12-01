@@ -40,7 +40,12 @@ import {
 } from "../../../src/lib/aiProposals.ts";
 
 import { ProviderError, type AiChatProvider, type ChatMessage } from "./provider.ts";
-import { claimProposal, releaseClaim, selectActionsByIndexes } from "./approve.ts";
+import {
+  claimProposal,
+  releaseClaim,
+  resolveBatchGoalId,
+  selectActionsByIndexes,
+} from "./approve.ts";
 import {
   callOpenAiCompatible,
   DEFAULT_TIMEOUT_MS,
@@ -73,6 +78,8 @@ const SYSTEM_PROMPT = [
   "(proposalType, summary, reasoning, actions). No prose outside the JSON.",
   "Rules: only the allowed proposalType and action types; ISO 8601 dates;",
   "endTime must be after startTime; unknown fields are ignored.",
+  "A goal created in the same proposal has no id yet: set goalId on its",
+  "milestones and tasks to a stable slug such as \"new-goal\"; never invent UUIDs.",
   "Reply in the language of the user's last message;",
   "never translate the user's goal and task titles.",
 ].join(" ");
@@ -452,6 +459,11 @@ async function buildApproveValidateContext(
   };
 }
 
+/**
+ * Applies one action. Returns the new goal id for `create_goal` (null for
+ * every other action) so later actions in the same batch can bind their slug
+ * references to it.
+ */
 async function applyAction(
   client: DbClient,
   userId: string,
@@ -459,36 +471,42 @@ async function applyAction(
   now: Date,
   timeZone: string,
   nowIso: string,
-): Promise<void> {
+  newGoalId: string | null,
+): Promise<string | null> {
   switch (action.type) {
     case "create_goal": {
       const todayKey = toDateKey(now, timeZone);
       const targetKey = action.targetDate === null ? null : toDateOnly(action.targetDate, timeZone);
       const startDate = targetKey !== null && targetKey < todayKey ? targetKey : todayKey;
-      const { error } = await client.from("goals").insert({
-        user_id: userId,
-        title: action.title.trim(),
-        description: action.description,
-        category: action.category ?? "other",
-        priority: action.priority ?? "medium",
-        status: "active",
-        start_date: startDate,
-        target_date: targetKey,
-        progress: 0,
-        progress_mode: "manual",
-        completed_at: null,
-      });
-      if (error) {
+      const inserted = await client
+        .from("goals")
+        .insert({
+          user_id: userId,
+          title: action.title.trim(),
+          description: action.description,
+          category: action.category ?? "other",
+          priority: action.priority ?? "medium",
+          status: "active",
+          start_date: startDate,
+          target_date: targetKey,
+          progress: 0,
+          progress_mode: "manual",
+          completed_at: null,
+        })
+        .select("id")
+        .single();
+      if (inserted.error || !isRecord(inserted.data) || typeof inserted.data["id"] !== "string") {
         throw new Error("Goal insert failed");
       }
-      return;
+      return inserted.data["id"];
     }
     case "create_milestone": {
+      const goalId = resolveBatchGoalId(action.goalId, newGoalId);
       let position = 0;
       const posResult = await client
         .from("milestones")
         .select("position")
-        .eq("goal_id", action.goalId)
+        .eq("goal_id", goalId)
         .eq("user_id", userId)
         .order("position", { ascending: false })
         .limit(1);
@@ -500,7 +518,7 @@ async function applyAction(
       }
       const { error } = await client.from("milestones").insert({
         user_id: userId,
-        goal_id: action.goalId,
+        goal_id: goalId,
         title: action.title.trim(),
         description: null,
         position,
@@ -511,7 +529,7 @@ async function applyAction(
       if (error) {
         throw new Error("Milestone insert failed");
       }
-      return;
+      return null;
     }
     case "complete_milestone": {
       const { error } = await client
@@ -522,12 +540,13 @@ async function applyAction(
       if (error) {
         throw new Error("Milestone update failed");
       }
-      return;
+      return null;
     }
     case "create_task": {
+      const goalId = action.goalId === null ? null : resolveBatchGoalId(action.goalId, newGoalId);
       const { error } = await client.from("tasks").insert({
         user_id: userId,
-        goal_id: action.goalId,
+        goal_id: goalId,
         milestone_id: action.milestoneId,
         title: action.title.trim(),
         description: action.description,
@@ -543,7 +562,7 @@ async function applyAction(
       if (error) {
         throw new Error("Task insert failed");
       }
-      return;
+      return null;
     }
     case "reschedule_task": {
       const { error } = await client
@@ -554,7 +573,7 @@ async function applyAction(
       if (error) {
         throw new Error("Task reschedule failed");
       }
-      return;
+      return null;
     }
     case "schedule_blocks": {
       const startMs = Date.parse(action.startTime);
@@ -587,7 +606,7 @@ async function applyAction(
             if (mirror.error) {
               throw new Error("Schedule mirror failed");
             }
-            return;
+            return null;
           }
         }
       }
@@ -625,7 +644,7 @@ async function applyAction(
       if (mirror.error) {
         throw new Error("Schedule mirror failed");
       }
-      return;
+      return null;
     }
     case "update_preferences": {
       const prefPatch: Record<string, string> = {};
@@ -660,7 +679,7 @@ async function applyAction(
           throw new Error("Profile update failed");
         }
       }
-      return;
+      return null;
     }
   }
 }
@@ -747,9 +766,21 @@ async function handleApprove(
     });
   }
   let applied = 0;
+  let newGoalId: string | null = null;
   try {
     for (const action of selectedActions) {
-      await applyAction(client, userId, action, now, validateContext.timeZone, nowIso);
+      const createdGoalId = await applyAction(
+        client,
+        userId,
+        action,
+        now,
+        validateContext.timeZone,
+        nowIso,
+        newGoalId,
+      );
+      if (createdGoalId !== null) {
+        newGoalId = createdGoalId;
+      }
       applied += 1;
     }
   } catch {

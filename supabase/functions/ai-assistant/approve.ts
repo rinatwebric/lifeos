@@ -13,6 +13,20 @@
  * client (RLS stays the enforcement point).
  */
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * A goal created in the same proposal has no id when the model writes the
+ * actions, so it uses a slug. Apply binds that slug to the id returned by the
+ * `create_goal` insert; real UUID references stay untouched.
+ */
+export function resolveBatchGoalId(goalId: string, newGoalId: string | null): string {
+  if (newGoalId !== null && !UUID_PATTERN.test(goalId)) {
+    return newGoalId;
+  }
+  return goalId;
+}
+
 export interface ApproveQueryBuilder {
   update(patch: Record<string, unknown>): ApproveQueryBuilder;
   eq(column: string, value: string): ApproveQueryBuilder;

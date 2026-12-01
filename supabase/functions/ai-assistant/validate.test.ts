@@ -214,6 +214,46 @@ describe("validateActions", () => {
     expect(foreign).toMatchObject({ ok: false, index: 0, code: "missing_goal" });
   });
 
+  it("binds slug goal refs to a goal created in the same batch", async () => {
+    const actions: ProposalAction[] = [
+      createGoal(),
+      { type: "create_milestone", goalId: "english-b2-goal", title: "Base A2", targetDate: null },
+      {
+        type: "create_task",
+        title: "Learn 20 words",
+        description: null,
+        goalId: "english-b2-goal",
+        milestoneId: null,
+        priority: null,
+        dueDate: "2026-12-08",
+        estimatedDurationMinutes: 20,
+      },
+    ];
+    expect(await validateActions(actions, contextFor(ownedDb()))).toStrictEqual({ ok: true });
+  });
+
+  it("keeps rejecting missing refs without a same-batch goal", async () => {
+    const slugWithoutGoal = await validateActions(
+      [{ type: "create_milestone", goalId: "new-goal", title: "Base", targetDate: null }],
+      contextFor(ownedDb()),
+    );
+    expect(slugWithoutGoal).toMatchObject({ ok: false, code: "missing_goal" });
+
+    const uuidWithGoal = await validateActions(
+      [
+        createGoal(),
+        {
+          type: "create_milestone",
+          goalId: "11111111-1111-4111-8111-111111111111",
+          title: "Base",
+          targetDate: null,
+        },
+      ],
+      contextFor(ownedDb()),
+    );
+    expect(uuidWithGoal).toMatchObject({ ok: false, code: "missing_goal" });
+  });
+
   it("reports missing_milestone for unknown, mismatched, or foreign milestones", async () => {
     const unknown = await validateActions(
       [{ type: "complete_milestone", milestoneId: "ghost" }],

@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { claimProposal, releaseClaim, selectActionsByIndexes, type ApproveClaimClient } from "./approve.ts";
+import {
+  claimProposal,
+  releaseClaim,
+  resolveBatchGoalId,
+  selectActionsByIndexes,
+  type ApproveClaimClient,
+} from "./approve.ts";
 
 interface ProposalRow {
   id: string;
@@ -195,5 +201,20 @@ describe("selectActionsByIndexes", () => {
       ok: false,
       reason: "unsorted",
     });
+  });
+});
+
+describe("resolveBatchGoalId", () => {
+  const created = "22222222-2222-4222-8222-222222222222";
+
+  it("binds a slug to the goal created in the same batch", () => {
+    expect(resolveBatchGoalId("english-b2-goal", created)).toBe(created);
+    expect(resolveBatchGoalId("new-goal", created)).toBe(created);
+  });
+
+  it("keeps real UUIDs and leaves slugs untouched without a new goal", () => {
+    const existing = "11111111-1111-4111-8111-111111111111";
+    expect(resolveBatchGoalId(existing, created)).toBe(existing);
+    expect(resolveBatchGoalId("english-b2-goal", null)).toBe("english-b2-goal");
   });
 });

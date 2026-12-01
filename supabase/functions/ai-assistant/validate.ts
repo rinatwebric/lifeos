@@ -114,6 +114,8 @@ function parseIsoInstant(value: string): number | null {
 }
 
 const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+/** Postgres ids are UUIDs; a slug that is not one is a same-proposal goal ref. */
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Date-only values compare against the local today key; instants against `now`. */
 function isPastValue(value: string, ms: number, context: ValidateContext): boolean {
@@ -189,6 +191,7 @@ function checkGoalRefs(
   action: Extract<ProposalAction, { type: "create_milestone" }> | Extract<ProposalAction, { type: "create_task" }>,
   index: number,
   refs: CollectedRefs,
+  hasNewGoal: boolean,
 ): PendingFailure | null {
   const goalId = action.goalId;
   if (action.type === "create_task" && goalId === null && action.milestoneId !== null) {
@@ -201,6 +204,12 @@ function checkGoalRefs(
     return fail(index, "forbidden", "Could not verify the goal. Please try again.");
   }
   if (!refs.goals.byId.has(goalId)) {
+    // The model cannot know the id of a goal it creates in the same proposal,
+    // so it writes a slug ("new-goal", "english-b2-goal"). Bind that slug to
+    // the single new goal instead of rejecting the whole batch.
+    if (hasNewGoal && !UUID_PATTERN.test(goalId)) {
+      return null;
+    }
     return fail(index, "missing_goal", `Goal ${goalId} was not found.`);
   }
   return null;
@@ -245,8 +254,9 @@ function checkCreateMilestone(
   action: Extract<ProposalAction, { type: "create_milestone" }>,
   index: number,
   refs: CollectedRefs,
+  hasNewGoal: boolean,
 ): PendingFailure | null {
-  const goalFailure = checkGoalRefs(action, index, refs);
+  const goalFailure = checkGoalRefs(action, index, refs, hasNewGoal);
   if (goalFailure !== null) {
     return goalFailure;
   }
@@ -279,8 +289,9 @@ function checkCreateTask(
   action: Extract<ProposalAction, { type: "create_task" }>,
   index: number,
   refs: CollectedRefs,
+  hasNewGoal: boolean,
 ): PendingFailure | null {
-  const goalFailure = checkGoalRefs(action, index, refs);
+  const goalFailure = checkGoalRefs(action, index, refs, hasNewGoal);
   if (goalFailure !== null) {
     return goalFailure;
   }
@@ -426,6 +437,8 @@ export async function validateActions(
   actions: readonly ProposalAction[],
   context: ValidateContext,
 ): Promise<ValidateActionsResult> {
+  const createGoalCount = actions.filter((action) => action.type === "create_goal").length;
+  const hasNewGoal = createGoalCount === 1;
   const goalIds = [...new Set(
     actions.flatMap((action) => {
       if (action.type === "create_milestone") {
@@ -436,7 +449,7 @@ export async function validateActions(
       }
       return [];
     }),
-  )];
+  )].filter((id) => !hasNewGoal || UUID_PATTERN.test(id));
   const milestoneIds = [...new Set(
     actions.flatMap((action) =>
       action.type === "complete_milestone"
@@ -470,13 +483,13 @@ export async function validateActions(
         failure = checkCreateGoal(action, index);
         break;
       case "create_milestone":
-        failure = checkCreateMilestone(action, index, refs);
+        failure = checkCreateMilestone(action, index, refs, hasNewGoal);
         break;
       case "complete_milestone":
         failure = checkCompleteMilestone(action, index, refs);
         break;
       case "create_task":
-        failure = checkCreateTask(action, index, refs);
+        failure = checkCreateTask(action, index, refs, hasNewGoal);
         break;
       case "reschedule_task":
         failure = checkRescheduleTask(action, index, refs, context);
