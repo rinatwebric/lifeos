@@ -8,6 +8,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { formatLongDate, localDateTimeToIso } from "@/lib/dates";
 import { tmpl } from "@/lib/i18n/format";
 import { useIntlLocale, useLocale, useMessages } from "@/lib/i18n/I18nContext";
+import { formatTimeZone } from "@/lib/timezones";
 import type { Priority } from "@/types/domain";
 
 import { formatDurationMinutes } from "./usePlannerDay";
@@ -47,6 +48,14 @@ export interface PlanPreviewProps {
   onCancel: () => void;
   /** True while a caller saves the accepted slots; the proposal itself is unchanged. */
   isSaving?: boolean;
+  /**
+   * Renders as the body of a modal: no Card, no title repeated under the
+   * dialog heading, and no second read-only slot list — the editable list
+   * passed here already shows every slot. The action row sticks to the dialog edge.
+   */
+  embedded?: boolean;
+  /** Editable slot list, rendered between the summary and the issues. */
+  slotEditor?: ReactNode;
 }
 
 function PreviewStat({ label, value }: { label: string; value: string }) {
@@ -192,6 +201,7 @@ function IssueGroup({
 function PreviewSlotList({ preview }: { preview: PlanPreview }) {
   const m = useMessages();
   const t = m.planner;
+  const locale = useLocale();
 
   if (!preview.summary.hasFreeWindows) {
     return <PreviewNotice>{t.noFreeTime}</PreviewNotice>;
@@ -207,7 +217,7 @@ function PreviewSlotList({ preview }: { preview: PlanPreview }) {
 
   return (
     <>
-      <p className="text-micro text-muted">{tmpl(t.timesIn, { timeZone: preview.timeZone })}.</p>
+      <p className="text-micro text-muted">{tmpl(t.timesIn, { timeZone: formatTimeZone(preview.timeZone, locale) ?? preview.timeZone })}.</p>
       <ol className="space-y-3">
         {preview.slots.map((slot) => (
           <SlotRow key={`${slot.taskId}-${slot.start}`} slot={slot} />
@@ -226,6 +236,8 @@ export function PlanPreview({
   onRegenerate,
   onCancel,
   isSaving = false,
+  embedded = false,
+  slotEditor,
 }: PlanPreviewProps) {
   const m = useMessages();
   const t = m.planner;
@@ -233,11 +245,11 @@ export function PlanPreview({
   const locale = useLocale();
 
   if (isLoading) {
-    return <PlanPreviewSkeleton />;
+    return <PlanPreviewSkeleton embedded={embedded} />;
   }
 
   if (isError) {
-    return <PlanPreviewError onRetry={onRetry} />;
+    return <PlanPreviewError onRetry={onRetry} embedded={embedded} />;
   }
 
   const { summary } = preview;
@@ -252,13 +264,17 @@ export function PlanPreview({
     intl,
   );
 
-  return (
-    <Card className="space-y-6">
-      <header className="space-y-1">
-        <h2 className="text-heading text-content">{t.planPreview}</h2>
+  const content = (
+    <>
+      {embedded ? (
         <p className="text-ui text-muted text-pretty">{tmpl(t.planFor, { date: planDate })}</p>
-        <p className="text-ui text-muted text-pretty">{t.notSavedHint}</p>
-      </header>
+      ) : (
+        <header className="space-y-1">
+          <h2 className="text-heading text-content">{t.planPreview}</h2>
+          <p className="text-ui text-muted text-pretty">{tmpl(t.planFor, { date: planDate })}</p>
+          <p className="text-ui text-muted text-pretty">{t.notSavedHint}</p>
+        </header>
+      )}
 
       {!summary.hasWakingHours ? (
         <EmptyState icon={Clock} title={t.setWakingFirst} description={t.wakingHint} />
@@ -289,15 +305,19 @@ export function PlanPreview({
             />
           </dl>
 
-          <section className="space-y-3">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h3 className="text-ui font-medium text-content">{t.suggestedSlots}</h3>
-              <span className="text-micro text-muted tabular-nums">
-                {slotCountLabel(summary.slotCount, t)}
-              </span>
-            </div>
-            <PreviewSlotList preview={preview} />
-          </section>
+          {embedded && slotEditor ? slotEditor : null}
+
+          {embedded ? null : (
+            <section className="space-y-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="text-ui font-medium text-content">{t.suggestedSlots}</h3>
+                <span className="text-micro text-muted tabular-nums">
+                  {slotCountLabel(summary.slotCount, t)}
+                </span>
+              </div>
+              <PreviewSlotList preview={preview} />
+            </section>
+          )}
 
           <IssueGroup
             title={t.notPlaced}
@@ -335,7 +355,13 @@ export function PlanPreview({
         </>
       )}
 
-      <footer className="space-y-2">
+      <footer
+        className={
+          embedded
+            ? "sticky bottom-0 z-10 -mx-6 -mb-6 space-y-2 border-t border-line bg-surface px-6 py-4"
+            : "space-y-2"
+        }
+      >
         <div className="flex flex-wrap items-center gap-2">
           <Button
             size="lg"
@@ -356,44 +382,62 @@ export function PlanPreview({
           <p className="text-micro text-muted text-pretty">{t.acceptDisabledHint}</p>
         )}
       </footer>
-    </Card>
+    </>
+  );
+
+  return embedded ? (
+    <div className="space-y-6">{content}</div>
+  ) : (
+    <Card className="space-y-6">{content}</Card>
   );
 }
 
-function PlanPreviewSkeleton() {
+function PlanPreviewSkeleton({ embedded = false }: { embedded?: boolean }) {
   const m = useMessages();
 
-  return (
-    <Card>
-      <div role="status" aria-label={m.planner.buildingPlan}>
-        <span className="sr-only">{m.planner.buildingPlan}</span>
-        <div className="space-y-3" aria-hidden="true">
-          <div className="h-4 w-1/3 rounded-control bg-surface-muted" />
-          <div className="h-14 w-full rounded-control bg-surface-muted" />
-          <div className="h-14 w-full rounded-control bg-surface-muted" />
-        </div>
+  const body = (
+    <div role="status" aria-label={m.planner.buildingPlan} className="space-y-4">
+      <div className="flex items-center gap-3">
+        <span
+          aria-hidden="true"
+          className="size-4 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent text-muted"
+        />
+        <p className="text-ui font-medium text-content">{m.planner.buildingPlan}</p>
       </div>
-    </Card>
+      <div className="space-y-3" aria-hidden="true">
+        <div className="h-4 w-1/3 rounded-control bg-surface-muted" />
+        <div className="h-14 w-full rounded-control bg-surface-muted" />
+        <div className="h-14 w-full rounded-control bg-surface-muted" />
+      </div>
+    </div>
   );
+
+  return embedded ? body : <Card>{body}</Card>;
 }
 
-function PlanPreviewError({ onRetry }: { onRetry?: () => void }) {
+function PlanPreviewError({
+  onRetry,
+  embedded = false,
+}: {
+  onRetry?: () => void;
+  embedded?: boolean;
+}) {
   const m = useMessages();
 
-  return (
-    <Card>
-      <div role="alert" className="flex items-start gap-2">
-        <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
-        <div className="space-y-1">
-          <p className="text-ui font-medium text-content">{m.planner.buildPlanError}</p>
-          <p className="text-ui text-muted text-pretty">{m.planner.buildPlanHint}</p>
-          {onRetry ? (
-            <Button variant="secondary" size="lg" className="mt-1" onClick={onRetry}>
-              {m.planner.tryAgain}
-            </Button>
-          ) : null}
-        </div>
+  const body = (
+    <div role="alert" className="flex items-start gap-2">
+      <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
+      <div className="space-y-1">
+        <p className="text-ui font-medium text-content">{m.planner.buildPlanError}</p>
+        <p className="text-ui text-muted text-pretty">{m.planner.buildPlanHint}</p>
+        {onRetry ? (
+          <Button variant="secondary" size="lg" className="mt-1" onClick={onRetry}>
+            {m.planner.tryAgain}
+          </Button>
+        ) : null}
       </div>
-    </Card>
+    </div>
   );
+
+  return embedded ? body : <Card>{body}</Card>;
 }

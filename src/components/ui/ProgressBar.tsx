@@ -5,12 +5,10 @@ interface ProgressBarProps {
   /** 0–100, or `null` when there is nothing to measure yet. */
   value: number | null;
   label?: string;
-  /** `neutral` keeps the accent for the screen's one lead figure. */
-  tone?: "accent" | "neutral";
   className?: string;
 }
 
-export function ProgressBar({ value, label, tone = "accent", className }: ProgressBarProps) {
+export function ProgressBar({ value, label, className }: ProgressBarProps) {
   const m = useMessages();
 
   if (value === null) {
@@ -27,13 +25,10 @@ export function ProgressBar({ value, label, tone = "accent", className }: Progre
         aria-valuemin={0}
         aria-valuemax={100}
         aria-label={label ?? m.common.progress}
-        className="h-1 w-full overflow-hidden rounded-full bg-surface-muted"
+        className="h-1.5 w-full overflow-hidden rounded-full bg-control/35"
       >
         <div
-          className={cn(
-            "motion-progress h-full rounded-full transition-[width] duration-slow ease-standard motion-reduce:transition-none",
-            tone === "neutral" ? "bg-muted/60" : "bg-accent",
-          )}
+          className="motion-progress h-full rounded-full bg-progress transition-[width] duration-slow ease-standard motion-reduce:transition-none"
           style={{ width: `${clamped}%` }}
         />
       </div>

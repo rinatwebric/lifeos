@@ -8,6 +8,7 @@ import {
   profileQueryKey,
 } from "@/features/settings/api";
 import { localDateTimeToIso, toDateKey } from "@/lib/dates";
+import { pluralCategory } from "@/lib/i18n/format";
 import { useIntlLocale } from "@/lib/i18n/I18nContext";
 import type { WeeklyAvailability } from "@/lib/planner";
 import type { TimeBlock, Weekday } from "@/types/domain";
@@ -107,13 +108,15 @@ export interface BuildPlannerWeekInput {
 /** "3 blocks" / "1 block" — a count never appears as a bare number. */
 export function formatBlockCount(
   count: number,
-  t?: { blocksOne: string; blocksMany: string },
+  t?: { blocksOne: string; blocksFew: string; blocksMany: string },
+  locale: "en" | "ru" = "en",
 ): string {
   if (!t) {
     return `${count} ${count === 1 ? "block" : "blocks"}`;
   }
   if (count === 1) return t.blocksOne;
-  return t.blocksMany.replace("{count}", String(count));
+  const category = pluralCategory(locale, count);
+  return (category === "few" ? t.blocksFew : t.blocksMany).replace("{count}", String(count));
 }
 
 function formatPart(

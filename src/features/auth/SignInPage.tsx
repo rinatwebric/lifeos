@@ -126,7 +126,7 @@ export function SignInPage() {
             type="button"
             onClick={() => void onResend()}
             disabled={resendStatus !== "idle"}
-            className="mt-2 inline-flex min-h-11 items-center font-medium text-content underline underline-offset-4 disabled:cursor-not-allowed disabled:opacity-60"
+            className="mt-2 inline-flex min-h-11 items-center font-medium text-content underline-offset-4 hover:underline disabled:cursor-not-allowed disabled:opacity-60"
           >
             {resendStatus === "sending"
               ? t.resending

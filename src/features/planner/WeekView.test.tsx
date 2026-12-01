@@ -151,6 +151,6 @@ describe("WeekView", () => {
         "One day has blocks that share the same time or reach outside your waking hours. They are marked below.",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText(/Times shown in Europe\/Berlin/)).toBeInTheDocument();
+    expect(screen.getByText(/Times shown in Berlin/)).toBeInTheDocument();
   });
 });

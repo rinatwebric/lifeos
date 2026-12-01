@@ -163,6 +163,7 @@ describe("HabitsPage", () => {
             completionRate: 75,
             currentStreak: 3,
             bestStreak: 3,
+            isDoneToday: false,
           },
         },
       ],
@@ -193,6 +194,7 @@ describe("HabitsPage", () => {
             completionRate: null,
             currentStreak: 0,
             bestStreak: 0,
+            isDoneToday: false,
           },
         },
       ],
@@ -204,5 +206,34 @@ describe("HabitsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Actions: Read 20 minutes" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Pause Read 20 minutes" }));
     expect(mutate).toHaveBeenCalledWith({ id: "h1", status: "paused" });
+  });
+
+  it("shows a done state and disables the log button when today is completed", () => {
+    mockedStats.mockReturnValue({
+      habitsQuery: statsQuery([HABIT], { isLoading: false, isError: false }),
+      logsQuery: statsQuery([], { isLoading: false, isError: false }),
+      versionsQuery: statsQuery([], { isLoading: false, isError: false }),
+      rows: [
+        {
+          habit: HABIT,
+          stats: {
+            planned: 1,
+            completed: 1,
+            missed: 0,
+            completionRate: 100,
+            currentStreak: 1,
+            bestStreak: 1,
+            isDoneToday: true,
+          },
+        },
+      ],
+      todayKey: "2026-11-05",
+    } as never);
+
+    render(<HabitsPage />, { wrapper });
+
+    const btn = screen.getByRole("button", { name: "Read 20 minutes completed for today" });
+    expect(btn).toBeDisabled();
+    expect(btn).toHaveTextContent("Done");
   });
 });

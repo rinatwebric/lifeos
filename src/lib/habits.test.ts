@@ -134,6 +134,8 @@ describe("calculateHabitStats (daily)", () => {
     expect(stats.completionRate).toBe(100);
     expect(stats.currentStreak).toBe(3);
     expect(stats.bestStreak).toBe(3);
+    expect(stats.dayUnits).toBe(3);
+    expect(stats.weekUnits).toBe(0);
   });
 
   it("does not count a pending today as a miss and keeps the streak alive", () => {
@@ -147,6 +149,7 @@ describe("calculateHabitStats (daily)", () => {
     expect(stats.planned).toBe(2);
     expect(stats.missed).toBe(0);
     expect(stats.currentStreak).toBe(2);
+    expect(stats.isDoneToday).toBe(false);
   });
 
   it("counts today once it is done", () => {
@@ -160,6 +163,7 @@ describe("calculateHabitStats (daily)", () => {
     expect(stats.planned).toBe(2);
     expect(stats.completed).toBe(2);
     expect(stats.currentStreak).toBe(2);
+    expect(stats.isDoneToday).toBe(true);
   });
 
   it("breaks the streak on a missed closed day", () => {
@@ -208,6 +212,20 @@ describe("calculateHabitStats (daily)", () => {
       todayKey: "2026-11-05",
     });
 
+    expect(stats.completionRate).toBe(100);
+  });
+
+  it("counts only obligations inside an explicit period start", () => {
+    const stats = calculateHabitStats({
+      habit: habit({ startDate: "2026-11-02" }),
+      versions: fromNov2,
+      logs: [log("2026-11-02"), log("2026-11-03"), log("2026-11-04")],
+      todayKey: "2026-11-05",
+      fromKey: "2026-11-04",
+    });
+
+    expect(stats.planned).toBe(1);
+    expect(stats.completed).toBe(1);
     expect(stats.completionRate).toBe(100);
   });
 });
@@ -325,6 +343,8 @@ describe("calculateHabitStats (weekly)", () => {
     expect(done.planned).toBe(1);
     expect(done.completed).toBe(1);
     expect(done.completionRate).toBe(100);
+    expect(done.weekUnits).toBe(1);
+    expect(done.dayUnits).toBe(0);
   });
 
   it("does not split a Sunday off into the next week", () => {
@@ -415,6 +435,19 @@ describe("calculateHabitStats (weekly)", () => {
     expect(units).toHaveLength(2);
     expect(units[0]).toMatchObject({ kind: "week", from: "2026-11-02", to: "2026-11-04", done: true });
     expect(units[1]).toMatchObject({ kind: "day", from: "2026-11-05", done: true });
+  });
+
+  it("skips a weekly unit whose Monday is before the period", () => {
+    const stats = calculateHabitStats({
+      habit: habit({ frequency: "weekly", targetCount: 3 }),
+      versions: [version("2026-10-26", { frequency: "weekly", targetCount: 3 })],
+      logs: [log("2026-10-28", 3)],
+      todayKey: "2026-11-05",
+      fromKey: "2026-10-29",
+    });
+
+    expect(stats.planned).toBe(0);
+    expect(stats.completionRate).toBeNull();
   });
 });
 

@@ -119,7 +119,7 @@ describe("OnboardingDialog", () => {
     renderDialog();
 
     expect(await screen.findByText(ONBOARDING_COPY.title)).toBeInTheDocument();
-    expect(await screen.findByLabelText("Time zone")).toHaveValue("Asia/Bishkek");
+    expect(await screen.findByLabelText("Time zone")).toHaveValue("Bishkek (UTC+06:00)");
     expect(screen.getByLabelText("Wake-up time")).toHaveAttribute("data-value", "07:00");
     expect(screen.getByLabelText("Sleep time")).toHaveAttribute("data-value", "23:00");
   });

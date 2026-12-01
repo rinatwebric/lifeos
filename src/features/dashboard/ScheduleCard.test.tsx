@@ -93,7 +93,7 @@ describe("ScheduleCard", () => {
 
     renderCard();
 
-    expect(screen.getByText("Nothing scheduled today")).toBeInTheDocument();
+    expect(screen.getByText("No time blocks scheduled today")).toBeInTheDocument();
     expect(
       screen.getByText("Time blocks you plan for today show up here with their times and titles."),
     ).toBeInTheDocument();

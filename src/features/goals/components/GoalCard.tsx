@@ -1,14 +1,16 @@
-import { Archive, Pencil, Trash2 } from "lucide-react";
+import { Archive, CalendarDays, ChevronRight, Pencil, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 
+import { ActionMenu } from "@/components/ui/ActionMenu";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { useUpdateGoal } from "@/features/goals/hooks";
+import { formatDateKey, formatDateKeyRange } from "@/lib/dates";
 import { tmpl } from "@/lib/i18n/format";
-import { useMessages } from "@/lib/i18n/I18nContext";
-import type { Goal } from "@/types/domain";
+import { useIntlLocale, useMessages } from "@/lib/i18n/I18nContext";
+import type { Goal, GoalStatus } from "@/types/domain";
 
 interface GoalCardProps {
   goal: Goal;
@@ -17,17 +19,30 @@ interface GoalCardProps {
   onDelete: (goal: Goal) => void;
 }
 
-function formatDateRange(goal: Goal, started: (vars: Record<string, string>) => string): string {
-  if (goal.targetDate) {
-    return `${goal.startDate} – ${goal.targetDate}`;
+function statusTone(status: GoalStatus): "neutral" | "accent" | "success" | "warning" | "outline" {
+  switch (status) {
+    case "active":
+      return "accent";
+    case "completed":
+      return "success";
+    case "paused":
+      return "warning";
+    case "archived":
+      return "outline";
+    default:
+      return "neutral";
   }
-  return started({ date: goal.startDate });
 }
 
 export function GoalCard({ goal, progress, onEdit, onDelete }: GoalCardProps) {
   const m = useMessages();
   const t = m.goals;
+  const intlLocale = useIntlLocale();
   const updateGoal = useUpdateGoal();
+  const tone = statusTone(goal.status);
+  const dates = goal.targetDate
+    ? formatDateKeyRange(goal.startDate, goal.targetDate, intlLocale)
+    : tmpl(t.started, { date: formatDateKey(goal.startDate, intlLocale) });
 
   const handleArchive = (): void => {
     if (goal.status === "archived" || updateGoal.isPending) {
@@ -37,21 +52,25 @@ export function GoalCard({ goal, progress, onEdit, onDelete }: GoalCardProps) {
   };
 
   return (
-    <Card className="flex h-full flex-col p-0">
-      <div className="flex flex-1 flex-col gap-4 p-5">
+    <Card className="group relative flex h-full flex-col p-0 transition-colors duration-fast ease-standard hover:border-control focus-within:border-control">
+      <div className="flex flex-1 flex-col gap-3.5 p-5">
         <div className="flex items-start justify-between gap-3">
-          <h3 className="min-w-0 text-body leading-snug font-semibold text-content">
+          <h3 className="min-w-0 text-[17px] leading-snug font-semibold tracking-[-0.015em] text-content">
             <Link
               to={`/goals/${goal.id}`}
-              className="line-clamp-2 underline-offset-4 hover:underline"
+              className="underline-offset-4 after:absolute after:inset-0 after:content-[''] hover:underline sm:line-clamp-2"
               title={goal.title}
             >
               {goal.title}
             </Link>
           </h3>
-          <Badge tone="neutral" className="shrink-0">
-            {m.enums.status[goal.status]}
-          </Badge>
+          <span className="flex shrink-0 items-center gap-2">
+            <Badge tone={tone}>{m.enums.status[goal.status]}</Badge>
+            <ChevronRight
+              className="size-4 text-muted transition-colors duration-fast ease-standard group-hover:text-content"
+              aria-hidden="true"
+            />
+          </span>
         </div>
 
         {goal.description ? (
@@ -62,77 +81,59 @@ export function GoalCard({ goal, progress, onEdit, onDelete }: GoalCardProps) {
 
         <div className="space-y-2">
           <div className="flex items-baseline justify-between gap-3">
-            <span className="text-caption text-content tabular-nums">
+            <span className="text-[15px] font-semibold tracking-[-0.01em] text-content tabular-nums">
               {tmpl(t.percentComplete, { percent: progress })}
             </span>
             <span className="text-micro text-muted">
               {goal.progressMode === "milestones" ? t.fromMilestones : t.manual}
             </span>
           </div>
-          <ProgressBar
-            value={progress}
-            tone="neutral"
-            label={tmpl(t.progressLabel, { title: goal.title })}
-          />
+          <ProgressBar value={progress} label={tmpl(t.progressLabel, { title: goal.title })} />
         </div>
 
-        <dl className="grid grid-cols-2 gap-3">
-          <div className="min-w-0">
-            <dt className="text-micro text-muted">{t.filtersCategory}</dt>
-            <dd
-              className="mt-0.5 truncate text-caption text-content"
-              title={m.enums.category[goal.category]}
-            >
-              {m.enums.category[goal.category]}
-            </dd>
-          </div>
-          <div className="min-w-0">
-            <dt className="text-micro text-muted">{t.filtersPriority}</dt>
-            <dd className="mt-0.5 truncate text-caption text-content">
-              {m.enums.priority[goal.priority]}
-            </dd>
-          </div>
-        </dl>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-micro text-muted">
+          <span>
+            {t.filtersCategory}{" "}
+            <span className="text-content">{m.enums.category[goal.category]}</span>
+          </span>
+          <span>
+            {t.filtersPriority}{" "}
+            <span className="text-content">{m.enums.priority[goal.priority]}</span>
+          </span>
+        </div>
 
-        <p className="mt-auto text-micro text-muted tabular-nums">
-          {formatDateRange(goal, (vars) => tmpl(t.started, vars))}
+        <p className="mt-auto flex items-center gap-1.5 pt-0.5 text-micro text-muted tabular-nums">
+          <CalendarDays className="size-3.5 shrink-0" aria-hidden="true" />
+          <span>{dates}</span>
         </p>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5 border-t border-line px-4 py-3">
-        <Button
-          variant="secondary"
-          size="sm"
-          className="relative min-h-9 shrink-0 px-2 text-[12px] after:absolute after:-inset-1 after:content-[''] sm:px-3"
-          onClick={() => onEdit(goal)}
-          aria-label={t.edit}
-        >
-          <Pencil className="size-3.5" aria-hidden="true" />
-          <span className="hidden sm:inline">{t.edit}</span>
-        </Button>
-        {goal.status === "archived" ? null : (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="relative min-h-9 shrink-0 px-2 text-[12px] after:absolute after:-inset-1 after:content-[''] sm:px-3"
-            onClick={handleArchive}
-            loading={updateGoal.isPending}
-            aria-label={t.archive}
-          >
-            <Archive className="size-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">{t.archive}</span>
-          </Button>
-        )}
+      <div className="relative z-10 flex items-center justify-between gap-2 border-t border-line px-2 py-1">
         <Button
           variant="ghost"
           size="sm"
-          className="relative min-h-9 shrink-0 px-2 text-[12px] after:absolute after:-inset-1 after:content-[''] sm:px-3"
-          onClick={() => onDelete(goal)}
-          aria-label={tmpl(t.deleteAria, { title: goal.title })}
+          className="h-10 gap-2 px-3 text-[13px]"
+          onClick={() => onEdit(goal)}
+          aria-label={t.edit}
         >
-          <Trash2 className="size-3.5" aria-hidden="true" />
-          <span className="hidden sm:inline">{t.delete}</span>
+          <Pencil className="size-4" aria-hidden="true" />
+          <span>{t.edit}</span>
         </Button>
+        <ActionMenu
+          label={tmpl(t.actionsAria, { title: goal.title })}
+          items={[
+            ...(goal.status === "archived"
+              ? []
+              : [{ label: t.archive, icon: Archive, onSelect: handleArchive }]),
+            {
+              label: t.delete,
+              ariaLabel: tmpl(t.deleteAria, { title: goal.title }),
+              icon: Trash2,
+              danger: true,
+              onSelect: () => onDelete(goal),
+            },
+          ]}
+        />
       </div>
     </Card>
   );

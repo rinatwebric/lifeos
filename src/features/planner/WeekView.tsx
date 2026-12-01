@@ -8,6 +8,7 @@ import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { tmpl } from "@/lib/i18n/format";
 import { useLocale, useMessages } from "@/lib/i18n/I18nContext";
+import { formatTimeZone } from "@/lib/timezones";
 import type { BlockType } from "@/types/domain";
 
 import { formatDurationMinutes } from "./usePlannerDay";
@@ -116,10 +117,11 @@ function WeekDayCard({ day, href }: { day: PlannerWeekDay; href: string }) {
               {formatDurationMinutes(day.totals.scheduled, locale)}
             </p>
             <p className="text-micro text-muted tabular-nums">
-              {formatBlockCount(day.blockCount, {
-                blocksOne: t.blocksOne,
-                blocksMany: t.blocksMany,
-              })}
+              {formatBlockCount(
+                day.blockCount,
+                { blocksOne: t.blocksOne, blocksFew: t.blocksFew, blocksMany: t.blocksMany },
+                locale,
+              )}
             </p>
             <dl className="space-y-0.5">
               {plannedTypes.map((type) => (
@@ -141,7 +143,7 @@ function WeekDayCard({ day, href }: { day: PlannerWeekDay; href: string }) {
           </Badge>
         ) : null}
 
-        <span className="mt-auto inline-flex items-center gap-1 text-micro font-medium text-content underline underline-offset-4">
+        <span className="mt-auto inline-flex items-center gap-1 text-micro font-medium text-content hover:underline">
           {t.openDay}
           <ChevronRight className="size-3" aria-hidden="true" />
         </span>
@@ -207,10 +209,11 @@ export function WeekView({
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-ui font-medium text-content">{t.weekSummary}</h2>
           <span className="text-micro text-muted tabular-nums">
-            {formatBlockCount(week.blockCount, {
-              blocksOne: t.blocksOne,
-              blocksMany: t.blocksMany,
-            })}
+            {formatBlockCount(
+              week.blockCount,
+              { blocksOne: t.blocksOne, blocksFew: t.blocksFew, blocksMany: t.blocksMany },
+              locale,
+            )}
           </span>
         </div>
         <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
@@ -230,7 +233,7 @@ export function WeekView({
           />
         </dl>
         <p className="text-micro text-muted tabular-nums">
-          {tmpl(t.timesIn, { timeZone: week.timeZone })} · {t.weekRuns}
+          {tmpl(t.timesIn, { timeZone: formatTimeZone(week.timeZone, locale) ?? week.timeZone })} · {t.weekRuns}
         </p>
         {week.conflictDays > 0 ? (
           <div className="flex items-start gap-2 rounded-control border border-danger-border bg-danger-subtle p-3">

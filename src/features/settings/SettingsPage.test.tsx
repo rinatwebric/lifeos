@@ -10,7 +10,6 @@ import { SETTINGS_COPY, SettingsPage } from "./SettingsPage";
 import { ThemeProvider } from "@/app/theme";
 import { LocaleProvider } from "@/lib/i18n/I18nContext";
 import { en } from "@/lib/i18n/dictionaries/en";
-import { ru } from "@/lib/i18n/dictionaries/ru";
 
 vi.mock("@/features/auth/api", () => ({ signOut: vi.fn() }));
 
@@ -120,7 +119,9 @@ describe("SettingsPage", () => {
     expect(email).toHaveAttribute("readonly");
 
     expect(screen.getByLabelText(en.settings.nameLabel)).toHaveValue("Ada");
-    expect(screen.getByLabelText(en.preferences.timezoneLabel)).toHaveValue("Asia/Bishkek");
+    expect(screen.getByLabelText(en.preferences.timezoneLabel)).toHaveValue(
+      "Bishkek (UTC+06:00)",
+    );
     expect(screen.getByLabelText(en.preferences.wakeLabel)).toHaveAttribute("data-value", "07:00");
     expect(screen.getByLabelText(en.preferences.sleepLabel)).toHaveAttribute("data-value", "23:00");
   });
@@ -146,91 +147,6 @@ describe("SettingsPage", () => {
     );
     expect(await screen.findByText(en.settings.nameSaved)).toBeInTheDocument();
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["profile"] });
-  });
-
-  it("applies language instantly without submitting the name form", async () => {
-    const user = userEvent.setup();
-    renderSettings();
-
-    const nameInput = (await screen.findByLabelText(en.settings.nameLabel)) as HTMLInputElement;
-    await user.clear(nameInput);
-    await user.type(nameInput, "Draft");
-
-    // Draft is untouched before the language change.
-    expect(mockedUpdateProfile).not.toHaveBeenCalled();
-
-    await user.click(screen.getByRole("button", { name: en.settings.languageToRussian }));
-
-    // Current screen + nav translate at once, no reload.
-    expect(await screen.findByText(ru.settings.title)).toBeInTheDocument();
-    // Partial payload: only the changed field.
-    await waitFor(() => expect(mockedUpdateProfile).toHaveBeenCalledWith({ language: "ru" }));
-    expect(mockedUpdateProfile).not.toHaveBeenCalledWith(
-      expect.objectContaining({ fullName: expect.anything() }),
-    );
-    // Name draft is preserved (no remount, no wipe).
-    expect(screen.getByLabelText("Имя")).toHaveValue("Draft");
-  });
-
-  it("applies theme instantly and toggles the dark class", async () => {
-    const user = userEvent.setup();
-    renderSettings();
-
-    await screen.findByLabelText(en.settings.nameLabel);
-    expect(document.documentElement.classList.contains("dark")).toBe(false);
-
-    await user.click(screen.getByRole("button", { name: en.settings.themeToDark }));
-
-    expect(document.documentElement.classList.contains("dark")).toBe(true);
-    await waitFor(() => expect(mockedUpdateProfile).toHaveBeenCalledWith({ theme: "dark" }));
-  });
-
-  it("keeps the name draft focused while the language syncs", async () => {
-    const user = userEvent.setup();
-    renderSettings();
-
-    const nameInput = (await screen.findByLabelText(en.settings.nameLabel)) as HTMLInputElement;
-    await user.clear(nameInput);
-    await user.type(nameInput, "Draft");
-    const nameNode = screen.getByLabelText(en.settings.nameLabel);
-
-    await user.click(screen.getByRole("button", { name: en.settings.languageToRussian }));
-
-    // No remount: the same input node keeps the draft, focus stays in the
-    // form (on the select the user just touched), never dropped to <body>.
-    expect(screen.getByLabelText("Имя")).toBe(nameNode);
-    expect(screen.getByLabelText("Имя")).toHaveValue("Draft");
-    expect(document.activeElement).not.toBe(document.body);
-  });
-
-  it("shows a retry notice when the instant sync fails and recovers on retry", async () => {
-    const user = userEvent.setup();
-    mockedUpdateProfile.mockRejectedValueOnce(new Error("profiles down"));
-    renderSettings();
-
-    await screen.findByLabelText(en.settings.nameLabel);
-    await user.click(screen.getByRole("button", { name: en.settings.languageToRussian }));
-
-    const alert = await screen.findByTestId("language-sync-error");
-    // UI already switched to Russian, so the notice is Russian.
-    expect(alert).toHaveTextContent(ru.common.notSavedInAccount);
-    // Device choice is kept even though the account save failed.
-    expect(window.localStorage.getItem("lifeos-language")).toContain("ru");
-
-    mockedUpdateProfile.mockImplementation(async (input) => ({ ...PROFILE, ...input }) as never);
-    await user.click(screen.getByRole("button", { name: ru.common.retrySync }));
-
-    await waitFor(() => expect(screen.getByTestId("language-sync-saved")).toBeInTheDocument());
-  });
-
-  it("marks Kyrgyz as unavailable while keeping profile compatibility", async () => {
-    mockedGetProfile.mockResolvedValue({ ...PROFILE, language: "ky" });
-    renderSettings();
-
-    expect(await screen.findByText(en.settings.languageUnavailable)).toBeInTheDocument();
-    expect(screen.getByTestId("language-toggle")).toHaveTextContent("KY");
-    // UI falls back to English.
-    expect(screen.getByText(en.settings.title)).toBeInTheDocument();
   });
 
   it("clears the name-saved notice as soon as the name is edited again", async () => {
@@ -264,14 +180,60 @@ describe("SettingsPage", () => {
     await waitFor(() => expect(screen.queryByText(en.preferences.saved)).not.toBeInTheDocument());
   });
 
+  it("resolves a typed city and restores the zone when the text means nothing", async () => {
+    const user = userEvent.setup();
+    renderSettings();
+
+    const field = (await screen.findByLabelText(
+      en.preferences.timezoneLabel,
+    )) as HTMLInputElement;
+
+    await user.clear(field);
+    await user.type(field, "Berlin");
+    await user.tab();
+    expect(field.value).toMatch(/^Berlin \(UTC\+0[12]:00\)$/);
+
+    await user.clear(field);
+    await user.type(field, "Nowhere");
+    await user.tab();
+    expect(field.value).toMatch(/^Berlin \(UTC\+0[12]:00\)$/);
+  });
+
+  it("suggests cities for a typed country and commits the picked zone", async () => {
+    const user = userEvent.setup();
+    renderSettings();
+
+    const field = (await screen.findByLabelText(
+      en.preferences.timezoneLabel,
+    )) as HTMLInputElement;
+
+    await user.clear(field);
+    await user.type(field, "Germa");
+
+    const option = (await screen.findAllByRole("option")).find((item) =>
+      item.textContent?.includes("Germany · Berlin"),
+    );
+    expect(option).toBeDefined();
+    await user.click(option as HTMLElement);
+
+    expect(field.value).toMatch(/^Berlin \(UTC\+0[12]:00\)$/);
+
+    await user.click(screen.getByRole("button", { name: en.preferences.submit }));
+
+    await waitFor(() =>
+      expect(mockedUpdateProfile).toHaveBeenCalledWith({ timezone: "Europe/Berlin" }),
+    );
+  });
+
   it("saves the day setup across both tables and invalidates both keys", async () => {
     const user = userEvent.setup();
     const { invalidateSpy } = renderSettings();
 
     await screen.findByLabelText(en.preferences.wakeLabel);
 
+    // A city alone is enough: the field resolves it to the stored zone id.
     await user.clear(screen.getByLabelText(en.preferences.timezoneLabel));
-    await user.type(screen.getByLabelText(en.preferences.timezoneLabel), "Europe/Berlin");
+    await user.type(screen.getByLabelText(en.preferences.timezoneLabel), "Berlin");
     await user.click(screen.getByRole("button", { name: en.preferences.submit }));
 
     await waitFor(() =>

@@ -224,7 +224,8 @@ describe("GoalsPage", () => {
     const user = userEvent.setup();
     renderGoalsPage();
 
-    await user.click(screen.getByRole("button", { name: "Delete Learn piano" }));
+    await user.click(screen.getByRole("button", { name: "Actions: Learn piano" }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete Learn piano" }));
 
     const dialog = screen.getByRole("dialog");
     expect(
@@ -251,7 +252,8 @@ describe("GoalsPage", () => {
     const user = userEvent.setup();
     renderGoalsPage();
 
-    await user.click(screen.getByRole("button", { name: "Delete Learn piano" }));
+    await user.click(screen.getByRole("button", { name: "Actions: Learn piano" }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete Learn piano" }));
     expect(
       screen.getByText("1 task will stay but lose the link to this goal. This cannot be undone."),
     ).toBeInTheDocument();
@@ -268,7 +270,8 @@ describe("GoalsPage", () => {
     const user = userEvent.setup();
     renderGoalsPage();
 
-    await user.click(screen.getByRole("button", { name: "Archive" }));
+    await user.click(screen.getByRole("button", { name: "Actions: Learn piano" }));
+    await user.click(screen.getByRole("menuitem", { name: "Archive" }));
 
     expect(updateMutate).toHaveBeenCalledWith({ id: "g1", patch: { status: "archived" } });
   });
@@ -311,15 +314,16 @@ describe("GoalsPage", () => {
       const user = userEvent.setup();
       renderGoalsPage();
 
-      await user.click(screen.getByRole("button", { name: "Delete Learn piano" }));
+      await user.click(screen.getByRole("button", { name: "Actions: Learn piano" }));
+      await user.click(screen.getByRole("menuitem", { name: "Delete Learn piano" }));
       expect(screen.getByRole("dialog")).toBeInTheDocument();
 
       await user.keyboard("{Escape}");
 
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       expect(deleteMutateAsync).not.toHaveBeenCalled();
-      // Focus returns to the trigger that opened the dialog.
-      expect(document.activeElement).toHaveAccessibleName("Delete Learn piano");
+      // Focus returns to the menu trigger, the control that stayed on the page.
+      expect(document.activeElement).toHaveAccessibleName("Actions: Learn piano");
     } finally {
       proto["showModal"] = originalShowModal;
     }

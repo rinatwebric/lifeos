@@ -52,7 +52,7 @@ export function DeleteGoalDialog({ open, onClose, goal, onDeleted }: DeleteGoalD
           {t.countTasksError}{" "}
           <button
             type="button"
-            className="cursor-pointer underline"
+            className="cursor-pointer hover:underline"
             onClick={() => void taskCount.refetch()}
           >
             {m.common.retry}

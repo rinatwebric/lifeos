@@ -64,6 +64,61 @@ describe("LocaleProvider", () => {
     expect(document.documentElement.lang).toBe("en");
   });
 
+  it("starts in the browser language when nothing is stored", () => {
+    const originalLanguage = Object.getOwnPropertyDescriptor(window.navigator, "language");
+    const originalLanguages = Object.getOwnPropertyDescriptor(window.navigator, "languages");
+    Object.defineProperty(window.navigator, "language", {
+      configurable: true,
+      get: () => "ru-RU",
+    });
+    Object.defineProperty(window.navigator, "languages", {
+      configurable: true,
+      get: () => ["ru-RU", "en-US"],
+    });
+
+    try {
+      renderProbe();
+      expect(screen.getByTestId("locale")).toHaveTextContent("ru");
+      expect(document.documentElement.lang).toBe("ru");
+    } finally {
+      if (originalLanguage) {
+        Object.defineProperty(window.navigator, "language", originalLanguage);
+      }
+      if (originalLanguages) {
+        Object.defineProperty(window.navigator, "languages", originalLanguages);
+      }
+    }
+  });
+
+  it("ignores an account-saved language for signed-out visitors", () => {
+    window.localStorage.setItem(
+      LANGUAGE_STORAGE_KEY,
+      JSON.stringify({ value: "en", userId: "user-1", updatedAt: "" }),
+    );
+    const originalLanguage = Object.getOwnPropertyDescriptor(window.navigator, "language");
+    const originalLanguages = Object.getOwnPropertyDescriptor(window.navigator, "languages");
+    Object.defineProperty(window.navigator, "language", {
+      configurable: true,
+      get: () => "ru-RU",
+    });
+    Object.defineProperty(window.navigator, "languages", {
+      configurable: true,
+      get: () => ["ru-RU"],
+    });
+
+    try {
+      renderProbe();
+      expect(screen.getByTestId("locale")).toHaveTextContent("ru");
+    } finally {
+      if (originalLanguage) {
+        Object.defineProperty(window.navigator, "language", originalLanguage);
+      }
+      if (originalLanguages) {
+        Object.defineProperty(window.navigator, "languages", originalLanguages);
+      }
+    }
+  });
+
   it("initializes from device storage", () => {
     window.localStorage.setItem(
       LANGUAGE_STORAGE_KEY,

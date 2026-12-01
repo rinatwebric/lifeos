@@ -37,7 +37,7 @@ pause/resume/archive, логи с комментариями, удаление �
 streaks и completion rate по историческим версиям расписания
 (`habit_schedule_versions`, триггер-снимки, SECURITY INVOKER), аналитика
 (day/week/month/year, Recharts по задачам/целям/категориям/привычкам) и
-детерминированный weekly review без модели. Проверено: 794 unit-теста,
+детерминированный weekly review без модели. Проверено: 893 unit-теста,
 изолированная SQL-интеграция 19/19, живой e2e 6/6 (два независимых
 пользователя, reload, mobile 375px без overflow), таблицы после прогона
 чистые.
@@ -105,9 +105,11 @@ custom SMTP (сброс — только через Supabase Dashboard → Users
   в один клик), активные цели с прогрессом и остатком этапов, детерминированные
   Insights без «AI»; расписание дня — карточка Schedule на реальных блоках,
   полный план — в Planner (day/week, ручные блоки, generate → accept/cancel).
+- Интерфейс: EN/RU с мгновенным переключением без перезагрузки, язык браузера
+  на экране входа, тёмная/светлая тема; `html lang` синхронизирован.
 - Безопасность: RLS на всех пользовательских таблицах (`user_id = auth.uid()`),
   identity только из проверенного JWT, `service_role` нигде не используется.
-- Проверки: 794 unit-теста (Vitest + RTL), изолированная SQL-интеграция
+- Проверки: 893 unit-теста (Vitest + RTL), изолированная SQL-интеграция
   `node scripts/verify-habit-history.mjs` (PGlite: миграции 0007+0008 без
   изменений, RLS двух пользователей + anon, rollback, снимки/паузы — 19/19),
   live e2e (auth/goals/tasks/dashboard/smoke/recurrence/planner) против

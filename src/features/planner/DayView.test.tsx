@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -6,6 +6,7 @@ import { localDateTimeToIso } from "@/lib/dates";
 import type { TimeBlock } from "@/types/domain";
 
 import { DayView } from "./DayView";
+import { encodeDraggedTask } from "./dragTask";
 import { buildPlannerDay, type PlannerDay } from "./usePlannerDay";
 
 const TIME_ZONE = "Europe/Berlin";
@@ -94,17 +95,13 @@ describe("DayView", () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
-  it("explains the next step on an empty day", () => {
-    renderDay(EMPTY_DAY, { emptyAction: <a href="/tasks">Open tasks</a> });
+  it("turns an empty day into a drop surface, not a second empty state", () => {
+    renderDay(EMPTY_DAY);
 
-    expect(screen.getByText("Nothing planned for this day")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Time blocks appear here once they are scheduled. In the meantime, open your tasks and choose what to work on next.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open tasks" })).toHaveAttribute("href", "/tasks");
+    expect(screen.getByText("Day schedule")).toBeInTheDocument();
+    expect(screen.getByText(/Drag a task onto the schedule/)).toBeInTheDocument();
     expect(screen.queryByText("Day summary")).not.toBeInTheDocument();
+    expect(screen.queryByText("Nothing planned for this day")).not.toBeInTheDocument();
   });
 
   it("lists the blocks with local times, types, durations and conflict markers", () => {
@@ -113,7 +110,7 @@ describe("DayView", () => {
     expect(screen.getByText("Day summary")).toBeInTheDocument();
     expect(screen.getByText("Blocks")).toBeInTheDocument();
     expect(screen.getByText("2 blocks")).toBeInTheDocument();
-    expect(screen.getByText(/Times shown in Europe\/Berlin/)).toBeInTheDocument();
+    expect(screen.getByText(/Times shown in Berlin/)).toBeInTheDocument();
 
     const taskRow = screen.getByText("Write the report").closest("li");
     expect(taskRow).not.toBeNull();
@@ -143,16 +140,104 @@ describe("DayView", () => {
     expect(summary).not.toBeNull();
 
     const stats = within(summary as HTMLElement);
-    expect(stats.getByText("Scheduled")).toBeInTheDocument();
-    expect(stats.getByText("1 h 45 min")).toBeInTheDocument();
+    expect(stats.getByText("Task")).toBeInTheDocument();
     expect(stats.getByText("1 h 30 min")).toBeInTheDocument();
+    expect(stats.getByText("Break")).toBeInTheDocument();
     expect(stats.getByText("15 min")).toBeInTheDocument();
-    expect(stats.getByText("0 min")).toBeInTheDocument();
+    // A block type with no time is not shown, and «Scheduled» is the capacity
+    // line's job - the breakdown never repeats the total.
+    expect(stats.queryByText("Personal")).not.toBeInTheDocument();
+    expect(stats.queryByText("Scheduled")).not.toBeInTheDocument();
     expect(stats.getByText("14 h 30 min")).toBeInTheDocument();
+    expect(stats.getByText("Booked 1 h 45 min of 16 h 15 min")).toBeInTheDocument();
+    expect(
+      within(summary as HTMLElement).getByRole("progressbar", { name: "Day occupancy" }),
+    ).toHaveAttribute("aria-valuenow", "11");
 
     expect(screen.getByText("07:00 – 09:00")).toBeInTheDocument();
     expect(screen.getByText("10:30 – 23:00")).toBeInTheDocument();
   });
+  it("names a block on the strip once its bar is wide enough", async () => {
+    // jsdom has no layout, so the observer reports the width a browser would.
+    class FakeResizeObserver {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+
+      observe() {
+        this.callback(
+          [{ contentRect: { width: 600 } } as ResizeObserverEntry],
+          this as unknown as ResizeObserver,
+        );
+      }
+
+      unobserve() {}
+      disconnect() {}
+    }
+
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+
+    try {
+      const day = buildDay([
+        makeBlock({ id: "deep", title: "Deep work", startTime: at("09:00"), endTime: at("13:00") }),
+      ]);
+      renderDay(day);
+
+      const scale = screen
+        .getByText("Day summary")
+        .closest("section")!
+        .querySelector("[data-day-scale]") as HTMLElement;
+
+      // A 4 h bar inside a 16 h day is wide enough to carry its title.
+      expect(await within(scale).findByText("Deep work")).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("turns a task dropped on the day scale into a snapped start time", () => {
+    const onDropTask = vi.fn();
+    const view = renderDay(BUSY_DAY, { onDropTask });
+    const scale = view.container.querySelector("[data-day-scale]") as HTMLElement;
+
+    vi.spyOn(scale, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 1000,
+      bottom: 48,
+      width: 1000,
+      height: 48,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    const drop = new MouseEvent("drop", { bubbles: true, cancelable: true, clientX: 500 });
+    Object.defineProperty(drop, "dataTransfer", {
+      value: {
+        getData: () =>
+          encodeDraggedTask({ id: TASK_ID, title: "Write the report", durationMinutes: 30 }),
+      },
+    });
+    fireEvent(scale, drop);
+
+    // Half of the 07:00–23:00 scale is 15:00, already on a quarter hour.
+    expect(onDropTask).toHaveBeenCalledWith(
+      expect.objectContaining({ id: TASK_ID, durationMinutes: 30 }),
+      900,
+    );
+  });
+
+  it("ignores a drop that carries no task payload", () => {
+    const onDropTask = vi.fn();
+    const view = renderDay(BUSY_DAY, { onDropTask });
+    const scale = view.container.querySelector("[data-day-scale]") as HTMLElement;
+
+    const drop = new MouseEvent("drop", { bubbles: true, cancelable: true, clientX: 0 });
+    Object.defineProperty(drop, "dataTransfer", { value: { getData: () => "some text" } });
+    fireEvent(scale, drop);
+
+    expect(onDropTask).not.toHaveBeenCalled();
+  });
+
   it("marks a block that reaches outside the waking hours", () => {
     const lateDay = buildDay(
       [

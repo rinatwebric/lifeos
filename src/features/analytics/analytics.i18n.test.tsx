@@ -167,7 +167,7 @@ describe("buildWeeklyReview RU", () => {
         habitRows: [
           {
             habit: habit("h1"),
-            stats: { planned: 3, completed: 2, missed: 1, completionRate: 67, currentStreak: 1, bestStreak: 2 },
+            stats: { planned: 3, completed: 2, missed: 1, completionRate: 67, currentStreak: 1, bestStreak: 2, isDoneToday: false },
           },
         ],
         weekFrom: "2026-11-02",
@@ -180,7 +180,7 @@ describe("buildWeeklyReview RU", () => {
 
     expect(lines).toContain("Выполнено 1 из 2 задач недели.");
     expect(lines).toContain("1 просроченная задача ждёт новую дату");
-    expect(lines).toContain("привычки: выполнено 2 из 3 запланированных дней.");
+    expect(lines).toContain("Привычки: 2 из 3.");
     expect(lines).toContain("2 активные цели, средний прогресс 50%.");
   });
 

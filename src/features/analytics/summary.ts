@@ -231,7 +231,7 @@ export function buildWeeklyReview(
     overdueMany:
       d?.overdueMany ?? "{count} overdue tasks need a new date — reschedule or reprioritize.",
     noHabits: d?.noHabits ?? "No habit obligations this week yet.",
-    habitsDone: d?.habitsDone ?? "habits: {completed} of {planned} planned days done.",
+    habitsDone: d?.habitsDone ?? "Habits: {completed} of {planned}.",
     goalsOne: d?.goalsOne ?? "{count} active goal at {avg}% average progress.",
     goalsFew: d?.goalsFew ?? "{count} active goals at {avg}% average progress.",
     goalsMany: d?.goalsMany ?? "{count} active goals at {avg}% average progress.",

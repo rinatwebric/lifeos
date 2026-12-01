@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useForm } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { preferencesQueryKey, profileQueryKey, updatePreferences, updateProfile } from "./api";
@@ -7,22 +7,10 @@ import { preferencesFormSchema, type PreferencesFormValues } from "./schemas";
 import { zodResolver } from "@/features/auth/resolver";
 import { Button } from "@/components/ui/Button";
 import { Field } from "@/components/ui/Field";
-import { Input } from "@/components/ui/Input";
 import { TimePicker } from "@/components/ui/TimePicker";
-import { useMessages } from "@/lib/i18n/I18nContext";
+import { useLocale, useMessages } from "@/lib/i18n/I18nContext";
 
-export const PREFERENCES_FORM_COPY = {
-  timezoneLabel: "Time zone",
-  timezonePlaceholder: "Asia/Bishkek",
-  timezoneHint: "IANA time zone, e.g. Asia/Bishkek.",
-  wakeLabel: "Wake-up time",
-  sleepLabel: "Sleep time",
-  submit: "Save day setup",
-  saving: "Saving…",
-  saved: "Day setup saved.",
-  profileErrorPrefix: "Could not save profile (time zone).",
-  preferencesErrorPrefix: "Could not save preferences (wake-up/sleep).",
-} as const;
+import { TimezoneInput } from "./TimezoneInput";
 
 interface PreferencesFormProps {
   defaultValues: PreferencesFormValues;
@@ -46,6 +34,7 @@ export function PreferencesForm({
 }: PreferencesFormProps) {
   const m = useMessages();
   const t = m.preferences;
+  const locale = useLocale();
   const queryClient = useQueryClient();
   const [isPending, setIsPending] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
@@ -53,7 +42,7 @@ export function PreferencesForm({
   const [saved, setSaved] = useState(false);
 
   const {
-    register,
+    control,
     handleSubmit,
     watch,
     setValue,
@@ -107,7 +96,6 @@ export function PreferencesForm({
     }
   };
 
-  const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const timezoneId = `${idPrefix}-timezone`;
   const wakeId = `${idPrefix}-wake`;
   const sleepId = `${idPrefix}-sleep`;
@@ -119,35 +107,35 @@ export function PreferencesForm({
       onSubmit={(event) => void handleSubmit(onSubmit)(event)}
       className="space-y-5"
     >
-      <Field
-        id={timezoneId}
-        label={t.timezoneLabel}
-        hint={
-          <>
-            {t.timezoneHint}{" "}
-            <button
-              type="button"
-              className="text-muted underline decoration-line underline-offset-2 transition-colors hover:text-content"
-              onClick={() => {
+      <div className="space-y-1.5">
+        <label htmlFor={timezoneId} className="block text-ui font-medium text-content">
+          {t.timezoneLabel}
+        </label>
+        <Controller
+          control={control}
+          name="timezone"
+          render={({ field }) => (
+            <TimezoneInput
+              id={timezoneId}
+              value={field.value}
+              locale={locale}
+              disabled={isPending}
+              invalid={Boolean(errors.timezone)}
+              aria-describedby={errors.timezone ? `${timezoneId}-error` : undefined}
+              onChange={(zone) => {
                 setSaved(false);
-                setValue("timezone", browserZone, { shouldValidate: true, shouldDirty: true });
+                field.onChange(zone);
               }}
-            >
-              {t.timezoneAuto}
-            </button>
-          </>
-        }
-        error={errors.timezone?.message}
-      >
-        <Input
-          type="text"
-          autoComplete="off"
-          placeholder={t.timezonePlaceholder}
-          disabled={isPending}
-          className="min-h-11"
-          {...register("timezone", { onChange: () => setSaved(false) })}
+              onEdit={() => setSaved(false)}
+            />
+          )}
         />
-      </Field>
+        {errors.timezone ? (
+          <p id={`${timezoneId}-error`} role="alert" className="text-micro text-danger">
+            {errors.timezone.message}
+          </p>
+        ) : null}
+      </div>
 
       <div className="grid grid-cols-2 gap-3">
         <Field id={wakeId} label={t.wakeLabel} error={errors.wakeUpTime?.message}>

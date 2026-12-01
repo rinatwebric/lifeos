@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, Copy, MessageSquare, Plus, Search, Trash2 } from "lucide-react";
 
@@ -7,7 +7,7 @@ import { Card } from "@/components/ui/Card";
 import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Input } from "@/components/ui/Input";
-import { Textarea } from "@/components/ui/Textarea";
+import { PromptInput } from "@/components/ui/PromptInput";
 import { cn } from "@/lib/cn";
 import type { AssistantProposal } from "@/lib/aiProposals";
 import type { AiConversation, AiMessage } from "@/types/domain";
@@ -17,7 +17,9 @@ import { useLocale, useMessages } from "@/lib/i18n/I18nContext";
 import { translateAssistantError, AssistantServiceError, type AssistantErrorCode } from "./errors";
 import {
   useConversations,
+  useCreateConversation,
   useDeleteConversation,
+  useMarkStoppedAnswer,
   useMessages as useAssistantMessages,
   useSendMessage,
 } from "./hooks";
@@ -99,6 +101,85 @@ interface PendingTurn {
   proposal: AssistantProposal | null;
   userMessageId: string | null;
   assistantMessageId: string | null;
+  /** The user stopped the typing animation; keep only what was shown. */
+  interrupted?: boolean;
+}
+
+function messageMetadata(message: AiMessage): Record<string, unknown> | undefined {
+  return message.metadata as Record<string, unknown> | undefined;
+}
+
+function isStoppedAnswer(message: AiMessage): boolean {
+  return message.role === "assistant" && messageMetadata(message)?.["stopped"] === true;
+}
+
+function isStoppedPartial(message: AiMessage): boolean {
+  return (
+    message.role === "assistant" && messageMetadata(message)?.["stoppedPartial"] === true
+  );
+}
+
+/**
+ * The stopped marker can be written before the server stores the user
+ * message (client Stop races the Edge Function) and the server also writes
+ * one on its side. Keep one divider per stop and always show it after the
+ * user message it belongs to.
+ */
+function displayMessages(messages: AiMessage[]): AiMessage[] {
+  const list = [...messages];
+
+  // The client marker can land before the server stores the user message.
+  for (let index = 0; index < list.length - 1; index += 1) {
+    if (isStoppedAnswer(list[index]) && list[index + 1].role === "user") {
+      [list[index], list[index + 1]] = [list[index + 1], list[index]];
+    }
+  }
+
+  // A stopped turn keeps only its partial text; the full answer the server
+  // finished later is discarded.
+  const hidden = new Set<number>();
+  for (let index = 0; index < list.length; index += 1) {
+    if (!isStoppedAnswer(list[index])) continue;
+
+    let start = index - 1;
+    while (start >= 0 && list[start].role !== "user") start -= 1;
+
+    for (let inner = start + 1; inner < index; inner += 1) {
+      if (list[inner].role === "assistant" && !isStoppedPartial(list[inner])) {
+        hidden.add(inner);
+      }
+    }
+  }
+
+  const visible: AiMessage[] = [];
+  let suppressAssistant = false;
+
+  for (let index = 0; index < list.length; index += 1) {
+    const message = list[index];
+
+    if (isStoppedAnswer(message)) {
+      const previous = visible[visible.length - 1];
+      if (!previous || !isStoppedAnswer(previous)) {
+        visible.push(message);
+      }
+      suppressAssistant = true;
+      continue;
+    }
+
+    if (hidden.has(index)) continue;
+
+    if (message.role === "user") {
+      suppressAssistant = false;
+      visible.push(message);
+      continue;
+    }
+
+    if (suppressAssistant) continue;
+
+    visible.push(message);
+  }
+
+  return visible;
 }
 
 function TypingDots() {
@@ -130,13 +211,15 @@ export function ChatPanel() {
   const effectiveId = selectedId === undefined ? (conversations[0]?.id ?? null) : selectedId;
   const messagesQuery = useAssistantMessages(effectiveId ?? undefined);
   const sendMutation = useSendMessage({ invalidateMessages: false });
+  const createConversationMutation = useCreateConversation();
+  const markStoppedMutation = useMarkStoppedAnswer();
   const deleteMutation = useDeleteConversation();
   const [conversationSearch, setConversationSearch] = useState("");
   const [historyOpen, setHistoryOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<AiConversation | null>(null);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [pendingTurn, setPendingTurn] = useState<PendingTurn | null>(null);
-  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const messageListRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
   const forceScrollRef = useRef(true);
@@ -203,13 +286,6 @@ export function ChatPanel() {
     },
   ].filter((group) => group.items.length > 0);
 
-  useLayoutEffect(() => {
-    const composer = composerRef.current;
-    if (!composer) return;
-    composer.style.height = "auto";
-    composer.style.height = `${Math.min(composer.scrollHeight, 160)}px`;
-  }, [draft]);
-
   useEffect(() => {
     const list = messageListRef.current;
     if (!list) return;
@@ -261,11 +337,14 @@ export function ChatPanel() {
     stickToBottomRef.current = true;
     forceScrollRef.current = true;
     sendMutation.reset();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    let conversationId = effectiveId;
 
     const turnId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
     setPendingTurn({
       id: turnId,
-      conversationId: effectiveId,
+      conversationId,
       userText: text,
       assistantText: "",
       typedLength: 0,
@@ -277,9 +356,31 @@ export function ChatPanel() {
     });
 
     try {
+      if (!conversationId) {
+        // Create the dialog here, not inside the Edge Function: a stopped or
+        // retried first turn must keep one dialog instead of forking a new
+        // conversation per request.
+        const created = await createConversationMutation.mutateAsync(
+          text.trim().slice(0, 100),
+        );
+
+        if (controller.signal.aborted) {
+          await deleteMutation.mutateAsync(created.id).catch(() => undefined);
+          setDraft((current) => (current.length > 0 ? current : text));
+          return;
+        }
+
+        conversationId = created.id;
+        setSelectedId(created.id);
+        setPendingTurn((current) =>
+          current?.id === turnId ? { ...current, conversationId: created.id } : current,
+        );
+      }
+
       const result = await sendMutation.mutateAsync({
         message: text,
-        conversationId: effectiveId,
+        conversationId,
+        signal: controller.signal,
       });
       setPendingTurn((current) =>
         current?.id === turnId
@@ -301,10 +402,18 @@ export function ChatPanel() {
           : current,
       );
     } catch {
+      if (controller.signal.aborted) {
+        // A user stop is not a failure: clear the rejected mutation so the
+        // network-error block never appears.
+        sendMutation.reset();
+        return;
+      }
       turnActiveRef.current = false;
       setPendingTurn((current) =>
         current?.id === turnId ? { ...current, phase: "error" } : current,
       );
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
     }
   };
 
@@ -313,11 +422,79 @@ export function ChatPanel() {
     void sendPrompt(draft);
   };
 
+  // Stop has two meanings: while waiting it aborts the request, while the
+  // answer is typing out it freezes the text that has already been shown.
+  const handleStop = (): void => {
+    const turn = pendingTurn;
+    if (!turn) return;
+
+    if (turn.phase === "thinking") {
+      abortRef.current?.abort();
+      abortRef.current = null;
+      turnActiveRef.current = false;
+      setPendingTurn(null);
+
+      // The server persists the user message before it starts generating, so
+      // the stopped turn is not unsent. Keep it visible optimistically and
+      // reconcile with the server once its write has landed.
+      if (turn.conversationId) {
+        const conversationId = turn.conversationId;
+        void markStoppedMutation
+          .mutateAsync({ conversationId })
+          .catch(() => undefined);
+        const cached =
+          queryClient.getQueryData<AiMessage[]>(assistant.messages(conversationId)) ?? [];
+        const createdAt = new Date().toISOString();
+        queryClient.setQueryData<AiMessage[]>(assistant.messages(conversationId), [
+          ...cached,
+          {
+            id: `stopped-user-${turn.id}`,
+            conversationId,
+            userId: "",
+            role: "user",
+            content: turn.userText,
+            metadata: {},
+            createdAt,
+          },
+          {
+            id: `stopped-answer-${turn.id}`,
+            conversationId,
+            userId: "",
+            role: "assistant",
+            content: "Stopped",
+            metadata: { stopped: true },
+            createdAt,
+          },
+        ]);
+      }
+      void queryClient.invalidateQueries({ queryKey: assistant.conversations });
+      return;
+    }
+
+    if (turn.phase === "typing") {
+      if (turn.conversationId) {
+        void markStoppedMutation
+          .mutateAsync({
+            conversationId: turn.conversationId,
+            partial: turn.assistantText.slice(0, turn.typedLength),
+          })
+          .catch(() => undefined);
+      }
+      setPendingTurn((current) =>
+        current?.id === turn.id && current.phase === "typing"
+          ? { ...current, interrupted: true }
+          : current,
+      );
+    }
+  };
+
   useEffect(() => {
     if (pendingTurn?.phase !== "typing") return;
-    const full = pendingTurn.assistantText;
-    if (pendingTurn.typedLength >= full.length) {
-      const turn = pendingTurn;
+    const turn = pendingTurn;
+    const full = turn.assistantText;
+    const content = turn.interrupted ? full.slice(0, turn.typedLength) : full;
+
+    if (turn.interrupted || turn.typedLength >= full.length) {
       // Defer the commit out of the effect body: React warns about synchronous
       // cascading renders, and the extra tick is invisible at typing speed.
       const timer = window.setTimeout(() => {
@@ -325,7 +502,8 @@ export function ChatPanel() {
           !turn.proposal ||
           !turn.conversationId ||
           !turn.userMessageId ||
-          !turn.assistantMessageId
+          !turn.assistantMessageId ||
+          (!turn.interrupted && !content)
         ) {
           turnActiveRef.current = false;
           setPendingTurn(null);
@@ -348,20 +526,33 @@ export function ChatPanel() {
           metadata: {},
           createdAt,
         };
-        const assistantMessage: AiMessage = {
-          id: turn.assistantMessageId,
-          conversationId,
-          userId,
-          role: "assistant",
-          content: turn.assistantText,
-          metadata: {},
-          createdAt,
-        };
-        queryClient.setQueryData<AiMessage[]>(assistant.messages(conversationId), [
-          ...withoutTurn,
-          userMessage,
-          assistantMessage,
-        ]);
+        const nextMessages: AiMessage[] = [...withoutTurn, userMessage];
+
+        if (content) {
+          nextMessages.push({
+            id: turn.assistantMessageId,
+            conversationId,
+            userId,
+            role: "assistant",
+            content,
+            metadata: { stoppedPartial: true },
+            createdAt,
+          });
+        }
+
+        if (turn.interrupted) {
+          nextMessages.push({
+            id: `stopped-answer-${turn.id}`,
+            conversationId,
+            userId,
+            role: "assistant",
+            content: "Stopped",
+            metadata: { stopped: true },
+            createdAt,
+          });
+        }
+
+        queryClient.setQueryData<AiMessage[]>(assistant.messages(conversationId), nextMessages);
         setSelectedId(conversationId);
         setLastProposal(
           turn.proposal.actions.length > 0
@@ -374,12 +565,17 @@ export function ChatPanel() {
         );
         setPendingTurn(null);
         turnActiveRef.current = false;
-        void queryClient.invalidateQueries({
-          queryKey: assistant.messages(conversationId),
-        });
+        // A stopped answer stays partial on screen: refetching would bring
+        // back the full text the server had already produced.
+        if (!turn.interrupted) {
+          void queryClient.invalidateQueries({
+            queryKey: assistant.messages(conversationId),
+          });
+        }
       }, 0);
       return () => window.clearTimeout(timer);
     }
+
     const step = Math.max(2, Math.ceil(full.length / 90));
     const timer = window.setTimeout(() => {
       setPendingTurn((current) =>
@@ -433,6 +629,7 @@ export function ChatPanel() {
   const showReview = lastProposal !== null && lastProposal.conversationId === effectiveId;
 
   const sendErrorCode = sendMutation.error ? errorCode(sendMutation.error) : null;
+  const visibleMessages = displayMessages(messagesQuery.data ?? []);
 
   const proposedCount = lastProposal?.proposal.actions.length ?? 0;
   const proposedCat = pluralCategory(locale, proposedCount);
@@ -673,90 +870,125 @@ export function ChatPanel() {
               </div>
             ) : (
               <ol className="space-y-2">
-                {(messagesQuery.data ?? []).map((message) => (
+                {visibleMessages.map((message) => (
                   <li
                     key={message.id}
                     className={cn(
-                      "group relative min-w-0 rounded-control p-4",
-                      message.role === "user" ? "bg-surface-muted" : "bg-canvas",
+                      "flex",
+                      message.role === "user" ? "justify-end" : "justify-start",
                     )}
                   >
-                    <p className="text-micro font-medium text-muted">
-                      {message.role === "user" ? t.you : t.assistantName}
-                    </p>
-                    <p className="mt-1 pr-10 text-body break-words text-content text-pretty">
-                      {message.content}
-                    </p>
-                    <button
-                      type="button"
-                      aria-label={copiedMessageId === message.id ? t.copied : t.copyMessage}
-                      title={copiedMessageId === message.id ? t.copied : t.copyMessage}
-                      onClick={() => void copyMessage(message.id, message.content)}
-                      className="absolute top-2 right-2 flex size-9 items-center justify-center rounded-full text-muted opacity-60 transition-[color,background-color,opacity] duration-fast ease-standard hover:bg-surface-raised hover:text-content hover:opacity-100 focus-visible:opacity-100"
-                    >
-                      {copiedMessageId === message.id ? (
-                        <Check className="size-3.5" aria-hidden="true" />
-                      ) : (
-                        <Copy className="size-3.5" aria-hidden="true" />
+                    {isStoppedAnswer(message) ? (
+                      <div
+                        role="status"
+                        className="flex w-full items-center gap-3 py-1 text-micro text-muted"
+                      >
+                        <span className="h-px flex-1 bg-line" aria-hidden="true" />
+                        <span className="shrink-0">{t.stoppedGeneration}</span>
+                        <span className="h-px flex-1 bg-line" aria-hidden="true" />
+                      </div>
+                    ) : (
+                    <div
+                      className={cn(
+                        "group relative min-w-0 rounded-card px-4 py-3",
+                        message.role === "user"
+                          ? "max-w-[80%] bg-surface-muted"
+                          : "max-w-[92%] bg-canvas",
                       )}
-                    </button>
+                    >
+                      <p
+                        className={cn(
+                          "text-micro font-medium text-muted",
+                          message.role === "user" && "text-right",
+                        )}
+                      >
+                        {message.role === "user" ? t.you : t.assistantName}
+                      </p>
+                      <div className="relative mt-1">
+                        <p className="pr-8 text-body break-words text-content text-pretty">
+                          {message.content}
+                        </p>
+                        <button
+                          type="button"
+                          aria-label={copiedMessageId === message.id ? t.copied : t.copyMessage}
+                          title={copiedMessageId === message.id ? t.copied : t.copyMessage}
+                          onClick={() => void copyMessage(message.id, message.content)}
+                          className="absolute -top-1 right-0 flex size-8 items-center justify-center rounded-full text-muted opacity-60 transition-[color,background-color,opacity] duration-fast ease-standard hover:bg-surface-raised hover:text-content hover:opacity-100 focus-visible:opacity-100"
+                        >
+                          {copiedMessageId === message.id ? (
+                            <Check className="size-3.5" aria-hidden="true" />
+                          ) : (
+                            <Copy className="size-3.5" aria-hidden="true" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                    )}
                   </li>
                 ))}
                 {pendingTurn ? (
                   <Fragment key={pendingTurn.id}>
-                    <li className="relative min-w-0 rounded-control bg-surface-muted p-4">
-                      <p className="text-micro font-medium text-muted">{t.you}</p>
-                      <p className="mt-1 text-body break-words text-content text-pretty">
-                        {pendingTurn.userText}
-                      </p>
+                    <li className="flex justify-end">
+                      <div className="max-w-[80%] min-w-0 rounded-card bg-surface-muted px-4 py-3">
+                        <p className="text-right text-micro font-medium text-muted">{t.you}</p>
+                        <p className="mt-1 text-body break-words text-content text-pretty">
+                          {pendingTurn.userText}
+                        </p>
+                      </div>
                     </li>
                     {pendingTurn.phase === "thinking" ? (
-                      <li className="min-w-0 rounded-control bg-canvas p-4">
-                        <p className="text-micro font-medium text-muted">{t.assistantName}</p>
-                        <div
-                          role="status"
-                          className="mt-2 flex items-center gap-2 text-body text-muted"
-                        >
-                          <TypingDots />
-                          <span>{m.assistant.thinking}</span>
+                      <li className="flex justify-start">
+                        <div className="max-w-[92%] min-w-0 rounded-card bg-canvas px-4 py-3">
+                          <p className="text-micro font-medium text-muted">{t.assistantName}</p>
+                          <div
+                            role="status"
+                            className="mt-2 flex items-center gap-2 text-body text-muted"
+                          >
+                            <TypingDots />
+                            <span>{m.assistant.thinking}</span>
+                          </div>
                         </div>
                       </li>
                     ) : pendingTurn.phase === "typing" ? (
-                      <li className="min-w-0 rounded-control bg-canvas p-4">
-                        <p className="text-micro font-medium text-muted">{t.assistantName}</p>
-                        <p className="mt-1 text-body break-words text-content text-pretty">
-                          {pendingTurn.assistantText.slice(0, pendingTurn.typedLength)}
-                          <span
-                            aria-hidden="true"
-                            className="ml-0.5 inline-block h-4 w-[2px] animate-pulse rounded-full bg-content align-middle"
-                          />
-                          <span className="sr-only">{m.assistant.typing}</span>
-                        </p>
+                      <li className="flex justify-start">
+                        <div className="max-w-[92%] min-w-0 rounded-card bg-canvas px-4 py-3">
+                          <p className="text-micro font-medium text-muted">{t.assistantName}</p>
+                          <p className="mt-1 text-body break-words text-content text-pretty">
+                            {pendingTurn.assistantText.slice(0, pendingTurn.typedLength)}
+                            <span
+                              aria-hidden="true"
+                              className="ml-0.5 inline-block h-4 w-[2px] animate-pulse rounded-full bg-content align-middle"
+                            />
+                            <span className="sr-only">{m.assistant.typing}</span>
+                          </p>
+                        </div>
                       </li>
                     ) : (
-                      <li className="min-w-0 rounded-control bg-canvas p-4">
-                        <p className="text-micro font-medium text-muted">{t.assistantName}</p>
-                        <div role="alert" className="mt-2 space-y-2">
-                          <p className="text-ui font-medium text-content">{t.sendMessageError}</p>
-                          <p className="text-ui text-muted">
-                            {sendErrorCode
-                              ? translateAssistantError(sendErrorCode, m)
-                              : t.sendMessageError}
-                          </p>
-                          {sendErrorCode === "rate_limited" ? (
-                            <p className="text-ui text-muted">{t.dailyLimit}</p>
-                          ) : null}
-                          <Button
-                            variant="secondary"
-                            size="lg"
-                            className="min-h-11"
-                            onClick={() => {
-                              sendMutation.reset();
-                              void sendPrompt(pendingTurn.userText);
-                            }}
-                          >
-                            {m.common.retry}
-                          </Button>
+                      <li className="flex justify-start">
+                        <div className="max-w-[92%] min-w-0 rounded-card bg-canvas px-4 py-3">
+                          <p className="text-micro font-medium text-muted">{t.assistantName}</p>
+                          <div role="alert" className="mt-2 space-y-2">
+                            <p className="text-ui font-medium text-content">{t.sendMessageError}</p>
+                            <p className="text-ui text-muted">
+                              {sendErrorCode
+                                ? translateAssistantError(sendErrorCode, m)
+                                : t.sendMessageError}
+                            </p>
+                            {sendErrorCode === "rate_limited" ? (
+                              <p className="text-ui text-muted">{t.dailyLimit}</p>
+                            ) : null}
+                            <Button
+                              variant="secondary"
+                              size="lg"
+                              className="min-h-11"
+                              onClick={() => {
+                                sendMutation.reset();
+                                void sendPrompt(pendingTurn.userText);
+                              }}
+                            >
+                              {m.common.retry}
+                            </Button>
+                          </div>
                         </div>
                       </li>
                     )}
@@ -790,52 +1022,29 @@ export function ChatPanel() {
             ) : null}
           </div>
 
-          <form
-            className="mt-auto min-w-0 space-y-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void handleSubmit();
-            }}
-          >
-            <label htmlFor="assistant-composer" className="text-ui font-medium text-content">
-              {t.messageLabel}
-            </label>
-            <Textarea
-              ref={composerRef}
-              id="assistant-composer"
-              rows={1}
+          <div className="mt-auto min-w-0 space-y-2">
+            <PromptInput
               value={draft}
-              disabled={sendMutation.isPending || isTurnActive}
+              onValueChange={setDraft}
+              onSubmit={() => handleSubmit()}
+              onStop={handleStop}
+              status={isTurnActive ? "streaming" : "ready"}
               placeholder={t.messagePlaceholder}
-              onChange={(event) => setDraft(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-                if (event.ctrlKey || event.metaKey || !event.shiftKey) {
-                  event.preventDefault();
-                  void handleSubmit();
-                }
-              }}
-              invalid={tooLong}
-              aria-describedby="assistant-composer-count"
-              className="min-h-[5.5rem] max-h-40 resize-none"
+              label={t.messageLabel}
+              submitLabel={t.send}
+              stopLabel={t.stop}
+              disabled={sendMutation.isPending || isTurnActive}
+              submitDisabled={tooLong}
+              describedBy="assistant-composer-count"
+              actions={
+                <p
+                  id="assistant-composer-count"
+                  className={cn("text-micro tabular-nums", tooLong ? "text-danger" : "text-muted")}
+                >
+                  {draft.length} / {MAX_MESSAGE_CHARS}
+                </p>
+              }
             />
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p
-                id="assistant-composer-count"
-                className={cn("text-micro tabular-nums", tooLong ? "text-danger" : "text-muted")}
-              >
-                {draft.length} / {MAX_MESSAGE_CHARS}
-              </p>
-              <Button
-                type="submit"
-                size="lg"
-                className="min-h-11"
-                disabled={sendDisabled}
-                loading={sendMutation.isPending || pendingTurn?.phase === "thinking"}
-              >
-                {t.send}
-              </Button>
-            </div>
             <p className="text-micro text-muted">{t.sendHint}</p>
             {tooLong ? (
               <p role="alert" className="text-ui text-danger">
@@ -862,7 +1071,7 @@ export function ChatPanel() {
                 </Button>
               </div>
             ) : null}
-          </form>
+          </div>
         </Card>
       </div>
       {showReview && lastProposal ? (

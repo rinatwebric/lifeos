@@ -1,3 +1,5 @@
+import type { Locale } from "./types";
+
 export const LANGUAGE_STORAGE_KEY = "lifeos-language";
 
 interface StoredPreference<T extends string> {
@@ -75,6 +77,25 @@ export function writeStoredPreference<T extends string>(
   };
 
   safeSet(key, JSON.stringify(payload));
+}
+
+/**
+ * First supported browser language wins (`ru-*` → ru, `en-*` → en);
+ * anything else falls back to English. Used before a profile exists, so the
+ * sign-in screen greets the visitor in their own language.
+ */
+export function detectBrowserLocale(
+  languages: readonly string[] = typeof navigator === "undefined"
+    ? []
+    : (navigator.languages ?? [navigator.language]),
+): Locale {
+  for (const tag of languages) {
+    const base = tag.toLowerCase().split("-")[0];
+    if (base === "ru") return "ru";
+    if (base === "en") return "en";
+  }
+
+  return "en";
 }
 
 export function isLocaleValue(value: unknown): value is "en" | "ru" {

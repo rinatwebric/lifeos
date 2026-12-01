@@ -31,7 +31,7 @@ function MenuItem({ item, itemRef }: { item: ActionMenuItem; itemRef?: Ref<HTMLB
       onClick={item.onSelect}
       className={cn(
         "flex min-h-10 w-full items-center gap-2.5 rounded-[calc(var(--radius-control)-0.25rem)] px-2.5 text-left text-ui transition-colors duration-fast ease-standard",
-        "focus:bg-surface-muted focus-visible:outline-none",
+        "focus-visible:bg-surface-muted",
         item.danger ? "text-danger hover:bg-danger-subtle" : "text-content hover:bg-surface-muted",
       )}
     >
@@ -49,6 +49,7 @@ export function ActionMenu({ label, items }: ActionMenuProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const firstItemRef = useRef<HTMLButtonElement | null>(null);
+  const openedByKeyboard = useRef(false);
 
   useEffect(() => {
     if (!open) return;
@@ -73,7 +74,11 @@ export function ActionMenu({ label, items }: ActionMenuProps) {
   }, [open]);
 
   useEffect(() => {
-    if (open) firstItemRef.current?.focus();
+    if (!open) return;
+    if (openedByKeyboard.current) {
+      firstItemRef.current?.focus();
+    }
+    openedByKeyboard.current = false;
   }, [open]);
 
   return (
@@ -86,7 +91,15 @@ export function ActionMenu({ label, items }: ActionMenuProps) {
         title={label}
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " " || event.key === "ArrowDown") {
+            openedByKeyboard.current = true;
+          }
+        }}
+        onClick={() => {
+          openedByKeyboard.current = false;
+          setOpen((current) => !current);
+        }}
       >
         <MoreHorizontal className="size-5" aria-hidden="true" />
       </Button>
@@ -104,6 +117,9 @@ export function ActionMenu({ label, items }: ActionMenuProps) {
                 ...item,
                 onSelect: () => {
                   setOpen(false);
+                  // The item unmounts with the menu; return focus to the trigger
+                  // before the action opens a dialog, so the dialog restores it there.
+                  rootRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
                   item.onSelect();
                 },
               }}

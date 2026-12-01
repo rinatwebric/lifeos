@@ -40,6 +40,74 @@ async function requireUserId(): Promise<string> {
 }
 
 /**
+ * Creates the conversation before the first message is sent, so aborting or
+ * retrying a turn reuses it instead of creating a new dialog per request.
+ * The title matches what the Edge Function would use for a fresh chat.
+ */
+export async function createConversation(title: string): Promise<AiConversation> {
+  try {
+    const userId = await requireUserId();
+    const client = getSupabaseClient();
+    const { data, error } = await client
+      .from("ai_conversations")
+      .insert({ user_id: userId, title: title.trim().slice(0, 100) || "New chat" })
+      .select("*")
+      .single();
+
+    if (error || !data) {
+      throw toAssistantError(error);
+    }
+
+    return mapAiConversationRowToAiConversation(data as AiConversationsRow);
+  } catch (error) {
+    throw toAssistantError(error);
+  }
+}
+
+/**
+ * Persists the "stopped" divider as an empty assistant message. The Edge
+ * Function may be killed the moment the client disconnects, so the marker is
+ * written from the client; the dialog's RLS guards the insert.
+ */
+export async function markStoppedAnswer(
+  conversationId: string,
+  partial = "",
+): Promise<void> {
+  try {
+    const userId = await requireUserId();
+    const client = getSupabaseClient();
+
+    if (partial.trim().length > 0) {
+      const partialResult = await client.from("ai_messages").insert({
+        conversation_id: conversationId,
+        user_id: userId,
+        role: "assistant",
+        content: partial,
+        metadata: { stoppedPartial: true },
+      });
+
+      if (partialResult.error) {
+        throw toAssistantError(partialResult.error);
+      }
+    }
+
+    const { error } = await client.from("ai_messages").insert({
+      conversation_id: conversationId,
+      user_id: userId,
+      role: "assistant",
+      content: "Stopped",
+      metadata: { stopped: true },
+    });
+
+    if (error) {
+      throw toAssistantError(error);
+    }
+  } catch (error) {
+    throw toAssistantError(error);
+  }
+}
+
+/**
  * One dialog list read: RLS-scoped (`user_id`), newest first. Single query,
  * no per-conversation fan-out (no N+1) — messages load on demand per dialog.
  */
@@ -152,7 +220,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * `assistantProposalSchema` before it leaves this module: the server already
  * validated it, but the client must never render junk.
  */
-export async function sendMessage(input: SendMessageInput): Promise<SendMessageResult> {
+export async function sendMessage(
+  input: SendMessageInput,
+  options: { signal?: AbortSignal } = {},
+): Promise<SendMessageResult> {
   try {
     const parsedInput = sendMessageSchema.safeParse(input);
 
@@ -176,6 +247,7 @@ export async function sendMessage(input: SendMessageInput): Promise<SendMessageR
         message: parsedInput.data.message,
         conversationId: parsedInput.data.conversationId,
       },
+      signal: options.signal,
     });
 
     if (error) {

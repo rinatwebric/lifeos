@@ -69,7 +69,10 @@ function block(overrides: Partial<TimeBlock> & Pick<TimeBlock, "id">): TimeBlock
   };
 }
 
-function renderPanel(onClose: () => void = vi.fn()) {
+function renderPanel(
+  onClose: () => void = vi.fn(),
+  onApplied?: (blockCount: number) => void,
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -77,7 +80,13 @@ function renderPanel(onClose: () => void = vi.fn()) {
 
   render(
     <QueryClientProvider client={queryClient}>
-      <PlanAcceptPanel dateKey={DATE_KEY} timeZone={TIME_ZONE} now={NOW} onClose={close} />
+      <PlanAcceptPanel
+        dateKey={DATE_KEY}
+        timeZone={TIME_ZONE}
+        now={NOW}
+        onClose={close}
+        onApplied={onApplied}
+      />
     </QueryClientProvider>,
   );
 
@@ -89,6 +98,14 @@ function noWrites(): void {
   expect(createBlock).not.toHaveBeenCalled();
   expect(updateBlock).not.toHaveBeenCalled();
   expect(deleteBlock).not.toHaveBeenCalled();
+}
+
+/**
+ * The dialog title paints before the proposal is computed, so the title is
+ * not a signal that the body exists. Wait for the editable slot list.
+ */
+async function findProposal(): Promise<void> {
+  await screen.findByText("Adjust the times");
 }
 
 beforeEach(() => {
@@ -132,8 +149,8 @@ describe("PlanAcceptPanel", () => {
   it("shows the computed proposal with editable times", async () => {
     renderPanel();
 
-    expect(await screen.findByText("Plan preview")).toBeInTheDocument();
-    expect(screen.getByText("Adjust the times")).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Plan preview" })).toBeInTheDocument();
+    expect(await screen.findByText("Adjust the times")).toBeInTheDocument();
 
     // The 60-minute task lands in the first free window after now (08:00).
     const starts = screen.getByLabelText(/^Starts for /);
@@ -168,7 +185,7 @@ describe("PlanAcceptPanel", () => {
     const user = userEvent.setup();
     const { onClose } = renderPanel();
 
-    await screen.findByText("Plan preview");
+    await findProposal();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
 
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -179,7 +196,7 @@ describe("PlanAcceptPanel", () => {
     const user = userEvent.setup();
     const { onClose } = renderPanel();
 
-    await screen.findByText("Plan preview");
+    await findProposal();
     setPlanTime(/^Starts for /, "10:00");
     setPlanTime(/^Ends for /, "11:00");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
@@ -192,7 +209,7 @@ describe("PlanAcceptPanel", () => {
     const user = userEvent.setup();
     renderPanel();
 
-    await screen.findByText("Plan preview");
+    await findProposal();
     setPlanTime(/^Starts for /, "10:00");
     expect(screen.getByLabelText(/^Starts for /)).toHaveAttribute("data-value", "2026-11-04T10:00");
 
@@ -220,7 +237,7 @@ describe("PlanAcceptPanel", () => {
     });
     const { onClose } = renderPanel();
 
-    await screen.findByText("Plan preview");
+    await findProposal();
     setPlanTime(/^Starts for /, "10:00");
     setPlanTime(/^Ends for /, "11:00");
 
@@ -257,7 +274,7 @@ describe("PlanAcceptPanel", () => {
     });
     const { onClose } = renderPanel();
 
-    await screen.findByText("Plan preview");
+    await findProposal();
     await user.click(screen.getByRole("button", { name: "Accept plan" }));
 
     await waitFor(() => {
@@ -288,13 +305,41 @@ describe("PlanAcceptPanel", () => {
     });
     const { onClose } = renderPanel();
 
-    await screen.findByText("Plan preview");
+    await findProposal();
     await user.click(screen.getByRole("button", { name: "Accept plan" }));
 
     await waitFor(() => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("reports the written block count to the page", async () => {
+    const user = userEvent.setup();
+    vi.mocked(applyPlan).mockResolvedValue({
+      blocks: [
+        block({
+          id: "written",
+          taskId: TASK_ID,
+          blockType: "task",
+          title: TASK_TITLE,
+          startTime: "2026-11-04T08:00:00.000Z",
+          endTime: "2026-11-04T09:00:00.000Z",
+        }),
+      ],
+      mirroredTaskIds: [TASK_ID],
+      skippedTaskIds: [],
+    });
+    const onApplied = vi.fn();
+    const { onClose } = renderPanel(vi.fn(), onApplied);
+
+    await findProposal();
+    await user.click(screen.getByRole("button", { name: "Accept plan" }));
+
+    await waitFor(() => {
+      expect(onApplied).toHaveBeenCalledWith(1);
+    });
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("a conflicting edit needs an explicit confirmation before accept", async () => {
@@ -304,7 +349,7 @@ describe("PlanAcceptPanel", () => {
 
     // The proposal avoids the 08:30–09:30 block (09:30–10:30); the user drags
     // the start into it.
-    await screen.findByText("Plan preview");
+    await findProposal();
     expect(screen.getByLabelText(/^Starts for /)).toHaveAttribute("data-value", "2026-11-04T09:30");
 
     setPlanTime(/^Starts for /, "09:00");
@@ -349,7 +394,7 @@ describe("PlanAcceptPanel", () => {
     vi.mocked(listBlocks).mockResolvedValue([block({ id: "existing" })]);
     renderPanel();
 
-    await screen.findByText("Plan preview");
+    await findProposal();
     setPlanTime(/^Starts for /, "09:00");
     await screen.findByText(/overlaps with another block/);
 
@@ -374,7 +419,7 @@ describe("PlanAcceptPanel", () => {
     );
     const { onClose } = renderPanel();
 
-    await screen.findByText("Plan preview");
+    await findProposal();
     await user.click(screen.getByRole("button", { name: "Accept plan" }));
 
     const alert = await screen.findByRole("alert");

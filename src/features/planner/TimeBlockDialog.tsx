@@ -73,6 +73,8 @@ export interface TimeBlockDialogProps {
   dateKey: string;
   /** Existing block → edit mode; `null` → create mode. */
   block: EditableTimeBlock | null;
+  /** Create-mode prefill (a task dropped on the timeline or picked from the task list). */
+  initial?: EditableTimeBlock | null;
   /** Opens the delete confirmation; the page owns it so dialogs never nest. */
   onRequestDelete?: (block: EditableTimeBlock) => void;
   now?: Date;
@@ -82,6 +84,7 @@ function initialValues(
   block: EditableTimeBlock | null,
   dateKey: string,
   timeZone: string,
+  initial: EditableTimeBlock | null = null,
 ): BlockFormValues {
   if (block) {
     return {
@@ -90,6 +93,16 @@ function initialValues(
       title: block.title,
       startLocal: isoToLocalDateTime(block.startTime, timeZone),
       endLocal: isoToLocalDateTime(block.endTime, timeZone),
+    };
+  }
+
+  if (initial) {
+    return {
+      blockType: initial.blockType,
+      taskId: initial.taskId ?? "",
+      title: initial.title,
+      startLocal: isoToLocalDateTime(initial.startTime, timeZone),
+      endLocal: isoToLocalDateTime(initial.endTime, timeZone),
     };
   }
 
@@ -108,6 +121,7 @@ export function TimeBlockDialog({
   timeZone,
   dateKey,
   block,
+  initial = null,
   onRequestDelete,
   now,
 }: TimeBlockDialogProps) {
@@ -118,7 +132,9 @@ export function TimeBlockDialog({
   const createBlock = useCreateBlock();
   const updateBlock = useUpdateBlock();
 
-  const [form, setForm] = useState<BlockFormValues>(() => initialValues(block, dateKey, timeZone));
+  const [form, setForm] = useState<BlockFormValues>(() =>
+    initialValues(block, dateKey, timeZone, initial),
+  );
   const [fieldErrors, setFieldErrors] = useState<BlockFormErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [acknowledgedKey, setAcknowledgedKey] = useState<string | null>(null);
@@ -126,11 +142,13 @@ export function TimeBlockDialog({
 
   // Re-sync on every open (a render-phase adjustment, not an effect): an
   // abandoned edit never leaks into the next dialog.
-  const openKey = open ? (block?.id ?? "new") : null;
+  const openKey = open
+    ? (block?.id ?? (initial ? `new:${initial.taskId ?? ""}:${initial.startTime}` : "new"))
+    : null;
   const [syncedKey, setSyncedKey] = useState<string | null>(null);
   if (openKey !== syncedKey) {
     setSyncedKey(openKey);
-    setForm(initialValues(block, dateKey, timeZone));
+    setForm(initialValues(block, dateKey, timeZone, initial));
     setFieldErrors({});
     setServerError(null);
     setAcknowledgedKey(null);

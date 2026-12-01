@@ -242,6 +242,16 @@ async function handleChat(req: Request): Promise<Response> {
     });
   }
 
+  const recordStoppedAnswer = async (): Promise<void> => {
+    await supabase.from("ai_messages").insert({
+      conversation_id: conversationId,
+      user_id: userId,
+      role: "assistant",
+      content: "Stopped",
+      metadata: { provider: provider.name, stopped: true },
+    });
+  };
+
   const messages: ChatMessage[] = [
     { role: "system", content: SYSTEM_PROMPT },
     { role: "user", content: message },
@@ -253,8 +263,19 @@ async function handleChat(req: Request): Promise<Response> {
       messages,
       tools: [...TOOL_DEFINITIONS],
       jsonSchema: toJsonSchema() as unknown as Record<string, unknown>,
+      signal: req.signal,
     });
   } catch (error) {
+    if (req.signal.aborted) {
+      // The client pressed Stop: keep the user message, record a marker so
+      // a later reload shows the stopped divider, and never store an answer.
+      await recordStoppedAnswer();
+      console.info("[ai-assistant] stopped by client", {
+        user: userId,
+        conversation: conversationId,
+      });
+      return json(499, { code: "stopped", message: "The user stopped the answer." });
+    }
     console.error("[ai-assistant] provider call failed", {
       provider: provider.name,
       status: error instanceof ProviderError ? error.status : undefined,
@@ -263,6 +284,15 @@ async function handleChat(req: Request): Promise<Response> {
       code: "ai_unavailable",
       message: "The assistant is temporarily unavailable. Please try again.",
     });
+  }
+
+  if (req.signal.aborted) {
+    await recordStoppedAnswer();
+    console.info("[ai-assistant] stopped before save", {
+      user: userId,
+      conversation: conversationId,
+    });
+    return json(499, { code: "stopped", message: "The user stopped the answer." });
   }
 
   const parsed = parseProposal(raw);

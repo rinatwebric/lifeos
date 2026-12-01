@@ -161,14 +161,19 @@ export function useHabitsWithStats(range: { from: string; to: string }, todayKey
 
     return habitList.map((habit) => ({
       habit,
+      // Raw rows let a caller rescope the stats (e.g. the weekly review)
+      // without another round trip.
+      versions: versionsByHabit.get(habit.id) ?? [],
+      logs: logsByHabit.get(habit.id) ?? [],
       stats: calculateHabitStats({
         habit,
         versions: versionsByHabit.get(habit.id) ?? [],
         logs: logsByHabit.get(habit.id) ?? [],
         todayKey: resolvedToday,
+        fromKey: range.from,
       }),
     }));
-  }, [habitList, logList, versionList, resolvedToday]);
+  }, [habitList, logList, versionList, resolvedToday, range.from]);
 
   return { habitsQuery, logsQuery, versionsQuery, rows, todayKey: resolvedToday };
 }

@@ -1,4 +1,4 @@
-import { Check } from "lucide-react";
+import { Check, CircleCheck } from "lucide-react";
 
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -19,6 +19,7 @@ interface HabitRowProps {
 }
 
 export function HabitRow({ habit, stats, onLog, onEdit, onTogglePause, onDelete }: HabitRowProps) {
+  const { isDoneToday } = stats;
   const locale = useLocale();
   const m = useMessages();
   const t = m.habits.row;
@@ -67,13 +68,23 @@ export function HabitRow({ habit, stats, onLog, onEdit, onTogglePause, onDelete 
       <Button
         variant="ghost"
         size="sm"
-        className="col-span-2 col-start-1 row-start-3 min-h-11 w-full justify-center gap-2 bg-surface-muted px-3 text-content hover:bg-surface-raised lg:col-span-1 lg:col-start-3 lg:row-start-1 lg:min-h-9 lg:w-auto lg:justify-start"
-        aria-label={tmpl(t.logAria, { title: habit.title })}
-        title={t.log}
+        disabled={isDoneToday}
+        className={cn(
+          "col-span-2 col-start-1 row-start-3 min-h-11 w-full justify-center gap-2 px-3 lg:col-span-1 lg:col-start-3 lg:row-start-1 lg:min-h-9 lg:w-auto lg:justify-start",
+          isDoneToday
+            ? "bg-success/10 text-success hover:bg-success/10 disabled:opacity-100"
+            : "bg-surface-muted text-content hover:bg-surface-raised",
+        )}
+        aria-label={tmpl(isDoneToday ? t.loggedAria : t.logAria, { title: habit.title })}
+        title={isDoneToday ? t.logged : t.log}
         onClick={() => onLog(habit)}
       >
-        <Check className="size-4" aria-hidden="true" />
-        {t.log}
+        {isDoneToday ? (
+          <CircleCheck className="size-4" aria-hidden="true" />
+        ) : (
+          <Check className="size-4" aria-hidden="true" />
+        )}
+        {isDoneToday ? t.logged : t.log}
       </Button>
 
       <div className="col-start-1 row-start-1 min-w-0 space-y-1.5 lg:col-start-1">

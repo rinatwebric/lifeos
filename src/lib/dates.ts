@@ -28,6 +28,37 @@ export function formatLongDate(date: Date, timeZone: string, locale = "en-US"): 
   }).format(date);
 }
 
+function dateKeyToUtcDate(dateKey: string): Date {
+  const [year, month, day] = dateKey.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day));
+}
+
+/**
+ * Formats a stored `YYYY-MM-DD` key for display. Date-only keys are anchored
+ * to UTC so the calendar day never shifts with the viewer's time zone.
+ */
+export function formatDateKey(
+  dateKey: string,
+  locale = "en-US",
+  options: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", year: "numeric" },
+): string {
+  return new Intl.DateTimeFormat(locale, { timeZone: "UTC", ...options }).format(
+    dateKeyToUtcDate(dateKey),
+  );
+}
+
+/** "29 нояб. – 10 дек. 2026 г." — the start omits a repeated year. */
+export function formatDateKeyRange(startKey: string, endKey: string, locale = "en-US"): string {
+  const sameYear = startKey.slice(0, 4) === endKey.slice(0, 4);
+  const start = formatDateKey(startKey, locale, {
+    day: "numeric",
+    month: "short",
+    ...(sameYear ? {} : { year: "numeric" }),
+  });
+  const end = formatDateKey(endKey, locale);
+  return `${start} – ${end}`;
+}
+
 type OverdueCandidate = Pick<Task, "dueDate" | "status">;
 /**
  * Overdue is a derived state, never a stored task status. A task is overdue only

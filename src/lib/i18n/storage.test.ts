@@ -1,6 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { isLocaleValue, isThemeValue, readStoredPreference, writeStoredPreference } from "./storage";
+import {
+  detectBrowserLocale,
+  isLocaleValue,
+  isThemeValue,
+  readStoredPreference,
+  writeStoredPreference,
+} from "./storage";
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -37,5 +43,18 @@ describe("storage", () => {
     } finally {
       window.localStorage.getItem = getItem;
     }
+  });
+});
+
+describe("detectBrowserLocale", () => {
+  it("picks the first supported language from the browser list", () => {
+    expect(detectBrowserLocale(["ru-RU", "en-US"])).toBe("ru");
+    expect(detectBrowserLocale(["en-GB", "ru-RU"])).toBe("en");
+    expect(detectBrowserLocale(["de-DE", "ru-RU"])).toBe("ru");
+  });
+
+  it("falls back to English when nothing is supported", () => {
+    expect(detectBrowserLocale(["de-DE", "fr-FR"])).toBe("en");
+    expect(detectBrowserLocale([])).toBe("en");
   });
 });

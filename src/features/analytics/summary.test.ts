@@ -165,6 +165,7 @@ describe("buildWeeklyReview", () => {
             completionRate: 67,
             currentStreak: 1,
             bestStreak: 2,
+            isDoneToday: false,
           },
         },
       ],
@@ -175,7 +176,7 @@ describe("buildWeeklyReview", () => {
 
     expect(lines.join("\n")).toContain("1 of 2 tasks due this week done");
     expect(lines.join("\n")).toContain("1 overdue task needs a new date");
-    expect(lines.join("\n")).toContain("habits: 2 of 3 planned days done");
+    expect(lines.join("\n")).toContain("Habits: 2 of 3");
   });
 
   it("says the week is empty instead of reporting 0% as failure", () => {

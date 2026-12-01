@@ -15,6 +15,7 @@ import { en } from "./dictionaries/en";
 import { ru } from "./dictionaries/ru";
 import {
   LANGUAGE_STORAGE_KEY,
+  detectBrowserLocale,
   isLocaleValue,
   readStoredPreference,
   writeStoredPreference,
@@ -50,7 +51,8 @@ function readDeviceEntry(): { value: Locale; userId: string | null } | null {
 
 /**
  * Owns the UI language. Priority:
- * session override → device storage (same user) → server profile → English.
+ * session override → device storage (same user) → server profile → browser
+ * UI language → English.
  * `ky` profiles fall back to English with `isKyFallback` (value preserved).
  *
  * Explicit choices apply instantly (context + `html lang` + device storage)
@@ -62,8 +64,12 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
   const { status, user } = useAuth();
   const queryClient = useQueryClient();
   const [override, setOverrideState] = useState<Locale | null>(null);
+  const [browserLocale] = useState<Locale>(() => detectBrowserLocale());
   const [deviceLocale, setDeviceLocale] = useState<Locale | null>(
     () => readDeviceEntry()?.value ?? null,
+  );
+  const [deviceOwnerId, setDeviceOwnerId] = useState<string | null>(
+    () => readDeviceEntry()?.userId ?? null,
   );
   const [pending, setPending] = useState<Locale | null>(null);
   const [saved, setSaved] = useState(false);
@@ -98,6 +104,7 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
     setRetryKey(0);
     const entry = readDeviceEntry();
     setDeviceLocale(entry && entry.userId === userId ? entry.value : null);
+    setDeviceOwnerId(entry?.userId ?? null);
   }, [userId]);
 
   const profileQuery = useQuery({
@@ -133,6 +140,7 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
       const server = profileQuery.data.language;
       if (server === "en" || server === "ru") {
         setDeviceLocale(server);
+        setDeviceOwnerId(userId);
         writeStoredPreference(LANGUAGE_STORAGE_KEY, server, userId);
       }
     }
@@ -190,6 +198,7 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
     (next: Locale) => {
       setOverrideState(next);
       setDeviceLocale(next);
+      setDeviceOwnerId(userIdRef.current);
       writeStoredPreference(LANGUAGE_STORAGE_KEY, next, userIdRef.current);
       setSaved(false);
       setSyncError(null);
@@ -214,7 +223,16 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
     setRetryKey((k) => k + 1);
   }, []);
 
-  const locale: Locale = override ?? deviceLocale ?? serverLocale ?? "en";
+  // A preference saved for an account does not greet the sign-in screen:
+  // anonymous visitors get their browser language. Explicit choices made on
+  // this screen (override) still win.
+  const anonymousDeviceLocale =
+    deviceLocale !== null && (deviceOwnerId === null || status === "authenticated")
+      ? deviceLocale
+      : null;
+
+  const locale: Locale =
+    override ?? anonymousDeviceLocale ?? serverLocale ?? browserLocale;
 
   useEffect(() => {
     try {

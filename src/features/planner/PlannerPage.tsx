@@ -1,20 +1,32 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { Button } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { getProfile, profileQueryKey } from "@/features/settings/api";
+import { listTasks } from "@/features/tasks/api";
+import { tasks as taskKeys } from "@/features/tasks/queryKeys";
 import { cn } from "@/lib/cn";
 import { formatLongDate, localDateTimeToIso, toDateKey } from "@/lib/dates";
-import { useIntlLocale, useMessages } from "@/lib/i18n/I18nContext";
+import { pluralCategory, tmpl } from "@/lib/i18n/format";
+import { useIntlLocale, useLocale, useMessages } from "@/lib/i18n/I18nContext";
+import type { Task } from "@/types/domain";
 
+import { DayTasksPanel } from "./DayTasksPanel";
 import { DayView } from "./DayView";
 import { DeleteBlockDialog, type DeleteBlockTarget } from "./DeleteBlockDialog";
+import { type DraggedTask } from "./dragTask";
 import { PlanAcceptPanel } from "./PlanAcceptPanel";
 import { TimeBlockDialog, type EditableTimeBlock } from "./TimeBlockDialog";
-import { isValidDateKey, shiftDateKey, usePlannerDay, type PlannerDayBlock } from "./usePlannerDay";
+import {
+  isValidDateKey,
+  minutesToLabel,
+  shiftDateKey,
+  usePlannerDay,
+  type PlannerDayBlock,
+} from "./usePlannerDay";
 import { plannerWeekLabel, usePlannerWeek } from "./usePlannerWeek";
 import { WeekView } from "./WeekView";
 
@@ -83,7 +95,7 @@ function OpenTasksLink() {
   return (
     <Link
       to="/tasks"
-      className="inline-flex min-h-11 items-center gap-1.5 rounded-control px-2 text-ui font-medium text-content underline underline-offset-4 hover:bg-surface-muted"
+      className="inline-flex min-h-11 items-center gap-1.5 rounded-control px-2 text-ui font-medium text-content hover:bg-surface-muted"
     >
       {m.planner.openTasks}
     </Link>
@@ -108,7 +120,10 @@ function toEditableBlock(block: PlannerDayBlock): EditableTimeBlock {
 }
 
 /** `null` = closed; create and edit share one dialog. */
-type BlockDialogState = { mode: "create" } | { mode: "edit"; block: EditableTimeBlock } | null;
+type BlockDialogState =
+  | { mode: "create"; initial?: EditableTimeBlock }
+  | { mode: "edit"; block: EditableTimeBlock }
+  | null;
 
 /**
  * Both views need their own blocks range, so each one lives in its own
@@ -120,18 +135,55 @@ function PlannerDaySection({
   dateKey,
   now,
   onEditBlock,
-}: PlannerSectionProps & { onEditBlock: (block: PlannerDayBlock) => void }) {
+  onScheduleTask,
+}: PlannerSectionProps & {
+  onEditBlock: (block: PlannerDayBlock) => void;
+  onScheduleTask: (task: DraggedTask, startMinutes: number) => void;
+}) {
   const { day, isLoading, isError, retry } = usePlannerDay({ dateKey, now });
+  const tasksQuery = useQuery({
+    queryKey: taskKeys.list(),
+    queryFn: () => listTasks(),
+    staleTime: 60_000,
+  });
+  // A task that already owns a block on this day is not offered again: the
+  // same rule the scheduler applies.
+  const plannedTaskIds = new Set(
+    day.blocks.flatMap((block) => (block.taskId === null ? [] : [block.taskId])),
+  );
+  // Clicking a chip (the touch and keyboard path) schedules at the first free
+  // minute of the day; dragging lets the user choose the time itself.
+  const nextFreeMinutes = day.free[0]?.startMinutes ?? day.scale.startMinutes;
 
   return (
-    <DayView
-      day={day}
-      isLoading={isLoading}
-      isError={isError}
-      onRetry={retry}
-      emptyAction={<OpenTasksLink />}
-      onEditBlock={onEditBlock}
-    />
+    <div className="space-y-6">
+      <DayTasksPanel
+        tasks={tasksQuery.data ?? []}
+        plannedTaskIds={plannedTaskIds}
+        now={now}
+        timeZone={day.timeZone}
+        isLoading={tasksQuery.isLoading}
+        showEmptyState={day.isEmpty}
+        onSchedule={(task: Task) =>
+          onScheduleTask(
+            {
+              id: task.id,
+              title: task.title,
+              durationMinutes: task.estimatedDurationMinutes ?? 30,
+            },
+            nextFreeMinutes,
+          )
+        }
+      />
+      <DayView
+        day={day}
+        isLoading={isLoading}
+        isError={isError}
+        onRetry={retry}
+        onEditBlock={onEditBlock}
+        onDropTask={onScheduleTask}
+      />
+    </div>
   );
 }
 
@@ -154,12 +206,26 @@ export function PlannerPage() {
   const m = useMessages();
   const t = m.planner;
   const intl = useIntlLocale();
+  const locale = useLocale();
   const [searchParams, setSearchParams] = useSearchParams();
   const [blockDialog, setBlockDialog] = useState<BlockDialogState>(null);
   const isCreatingBlock = searchParams.get("new") === "1";
   const activeBlockDialog = blockDialog ?? (isCreatingBlock ? { mode: "create" } : null);
   const [deleteTarget, setDeleteTarget] = useState<DeleteBlockTarget | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
+  // The proposal is modal now, so after Accept the user is back on the page
+  // with no visible trace of the write. A short status line confirms it.
+  const [planNotice, setPlanNotice] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (planNotice === null) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => setPlanNotice(null), 12_000);
+
+    return () => window.clearTimeout(timer);
+  }, [planNotice]);
 
   const closeBlockDialog = (): void => {
     setBlockDialog(null);
@@ -188,6 +254,43 @@ export function PlannerPage() {
     setSearchParams({ [VIEW_PARAM]: nextView, [DATE_PARAM]: nextDateKey });
   };
 
+  // Russian needs one/few/many: "1 блок", "2 блока", "5 блоков".
+  const formatAppliedCount = (count: number): string => {
+    const category = pluralCategory(locale, count);
+    const template =
+      category === "one"
+        ? t.planAppliedOne
+        : category === "few"
+          ? t.planAppliedFew
+          : t.planAppliedMany;
+
+    return tmpl(template, { count });
+  };
+
+  /**
+   * A task dropped on the timeline or picked from the task list: open the
+   * block editor prefilled with that task, the chosen start and its estimate.
+   * Nothing is written until the dialog's Save, so a drop is always reversible.
+   */
+  const scheduleTaskAt = (task: DraggedTask, startMinutes: number): void => {
+    const startLabel = minutesToLabel(startMinutes);
+    const endLabel = minutesToLabel(
+      Math.min(23 * 60 + 59, startMinutes + Math.max(15, task.durationMinutes)),
+    );
+
+    setBlockDialog({
+      mode: "create",
+      initial: {
+        id: "",
+        taskId: task.id,
+        blockType: "task",
+        title: task.title,
+        startTime: localDateTimeToIso(`${dateKey}T${startLabel}`, timeZone),
+        endTime: localDateTimeToIso(`${dateKey}T${endLabel}`, timeZone),
+      },
+    });
+  };
+
   // A day steps one day, a week steps seven: the arrow keeps the meaning the
   // header promises ("previous day" / "previous week").
   const stepDays = view === "week" ? 7 : 1;
@@ -213,18 +316,18 @@ export function PlannerPage() {
             <Button
               size="lg"
               className="min-h-11 w-full sm:w-auto"
-              onClick={() => setBlockDialog({ mode: "create" })}
+              onClick={() => setPreviewOpen(true)}
             >
-              <Plus className="size-4" aria-hidden="true" />
-              {t.addBlock}
+              {t.generatePlan}
             </Button>
             <Button
               size="lg"
               variant="secondary"
               className="min-h-11 w-full sm:w-auto"
-              onClick={() => setPreviewOpen(true)}
+              onClick={() => setBlockDialog({ mode: "create" })}
             >
-              {t.generatePlan}
+              <Plus className="size-4" aria-hidden="true" />
+              {t.addBlock}
             </Button>
           </div>
         }
@@ -263,6 +366,15 @@ export function PlannerPage() {
         </div>
       </div>
 
+      {planNotice !== null ? (
+        <p
+          role="status"
+          className="rounded-control border border-line bg-surface-muted px-3 py-2.5 text-ui text-content"
+        >
+          {formatAppliedCount(planNotice)}
+        </p>
+      ) : null}
+
       {view === "week" ? (
         <PlannerWeekSection dateKey={dateKey} now={now} />
       ) : (
@@ -270,6 +382,7 @@ export function PlannerPage() {
           dateKey={dateKey}
           now={now}
           onEditBlock={(block) => setBlockDialog({ mode: "edit", block: toEditableBlock(block) })}
+          onScheduleTask={scheduleTaskAt}
         />
       )}
 
@@ -279,6 +392,10 @@ export function PlannerPage() {
           timeZone={timeZone}
           now={now}
           onClose={() => setPreviewOpen(false)}
+          onApplied={(count) => {
+            setPreviewOpen(false);
+            setPlanNotice(count);
+          }}
         />
       ) : null}
 
@@ -288,6 +405,7 @@ export function PlannerPage() {
         timeZone={timeZone}
         dateKey={dateKey}
         block={activeBlockDialog?.mode === "edit" ? activeBlockDialog.block : null}
+        initial={activeBlockDialog?.mode === "create" ? (activeBlockDialog.initial ?? null) : null}
         now={now}
         onRequestDelete={(block) => {
           // Close the editor first: one modal at a time, and the confirmation

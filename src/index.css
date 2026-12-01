@@ -60,6 +60,7 @@
   --raw-accent-content: #ffffff;
   --raw-accent-subtle: #eff6ff;
   --raw-accent-border: #bfdbfe;
+  --raw-progress: #2563eb;
   --raw-focus: #171715;
   --raw-scrim: rgb(20 20 17 / 0.45);
 
@@ -94,6 +95,7 @@
   --raw-accent-content: #0b1220;
   --raw-accent-subtle: #101f33;
   --raw-accent-border: #24466e;
+  --raw-progress: #60a5fa;
   --raw-focus: #f7f7f7;
   --raw-scrim: rgb(0 0 0 / 0.72);
 
@@ -131,6 +133,7 @@
   --color-accent-content: var(--raw-accent-content);
   --color-accent-subtle: var(--raw-accent-subtle);
   --color-accent-border: var(--raw-accent-border);
+  --color-progress: var(--raw-progress);
   --color-focus: var(--raw-focus);
   --color-scrim: var(--raw-scrim);
 

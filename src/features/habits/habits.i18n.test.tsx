@@ -177,6 +177,7 @@ describe("HabitsPage RU", () => {
           completionRate: null,
           currentStreak: 0,
           bestStreak: 0,
+            isDoneToday: false,
         },
       }));
     for (const [n, expected] of [
@@ -227,6 +228,7 @@ describe("HabitsPage RU", () => {
             completionRate: 75,
             currentStreak: 3,
             bestStreak: 5,
+            isDoneToday: false,
           },
         },
       ],
@@ -258,6 +260,7 @@ describe("HabitRow RU streak plurals", () => {
               completionRate: 75,
               currentStreak: streak,
               bestStreak: best,
+              isDoneToday: false,
             }}
             onLog={noop}
             onEdit={noop}
@@ -299,6 +302,7 @@ describe("HabitRow RU streak plurals", () => {
               completionRate: 75,
               currentStreak: 2,
               bestStreak: 4,
+              isDoneToday: false,
             }}
             onLog={noop}
             onEdit={noop}
@@ -325,6 +329,7 @@ describe("HabitRow RU streak plurals", () => {
         completionRate: 75,
         currentStreak: 3,
         bestStreak: 3,
+        isDoneToday: false,
       },
       onLog: noop,
       onEdit: noop,

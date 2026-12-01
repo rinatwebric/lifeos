@@ -6,7 +6,9 @@ import { tasks } from "@/features/tasks/queryKeys";
 
 import {
   approveProposal,
+  createConversation,
   deleteConversation,
+  markStoppedAnswer,
   listConversations,
   listMessages,
   rejectProposal,
@@ -14,6 +16,11 @@ import {
 } from "./api";
 import { assistant } from "./queryKeys";
 import type { SendMessageInput } from "./schemas";
+
+export interface SendMessageVariables extends SendMessageInput {
+  /** Aborts the in-flight request when the user stops the answer. */
+  signal?: AbortSignal;
+}
 
 /**
  * Dialog list (RLS-scoped read, newest first). No arguments — identity comes
@@ -35,6 +42,31 @@ export function useMessages(conversationId: string | undefined) {
     queryKey: assistant.messages(conversationId ?? ""),
     queryFn: () => listMessages(conversationId as string),
     enabled: Boolean(conversationId),
+  });
+}
+
+/** Persists the stopped divider after the client aborts a waiting turn. */
+export function useMarkStoppedAnswer() {
+  return useMutation({
+    mutationFn: ({
+      conversationId,
+      partial = "",
+    }: {
+      conversationId: string;
+      partial?: string;
+    }) => markStoppedAnswer(conversationId, partial),
+  });
+}
+
+/** Creates a dialog before its first message so retries never fork chats. */
+export function useCreateConversation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (title: string) => createConversation(title),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: assistant.conversations });
+    },
   });
 }
 
@@ -63,7 +95,8 @@ export function useSendMessage({
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (input: SendMessageInput) => sendMessage(input),
+    mutationFn: ({ message, conversationId, signal }: SendMessageVariables) =>
+      sendMessage({ message, conversationId }, { signal }),
     onSuccess: (result, variables) => {
       void queryClient.invalidateQueries({ queryKey: assistant.conversations });
       const conversationId = result.conversationId ?? variables.conversationId;

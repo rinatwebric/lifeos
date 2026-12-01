@@ -13,6 +13,7 @@ export {
 export type { Messages } from "./I18nContext";
 export {
   LANGUAGE_STORAGE_KEY,
+  detectBrowserLocale,
   isLocaleValue,
   isThemeValue,
   readStoredPreference,

@@ -28,6 +28,11 @@ export interface HabitStatsInput {
   logs: HabitLog[];
   /** Calendar date (YYYY-MM-DD) in the user's timezone. Future dates are ignored. */
   todayKey: string;
+  /**
+   * Optional period start (YYYY-MM-DD). Units before it are skipped, so a
+   * weekly unit only counts when its Monday falls inside the period.
+   */
+  fromKey?: string;
 }
 
 export interface HabitStats {
@@ -38,6 +43,14 @@ export interface HabitStats {
   completionRate: number | null;
   currentStreak: number;
   bestStreak: number;
+  /** Today's obligation is met (daily/weekdays: today; weekly: this ISO week). */
+  isDoneToday: boolean;
+  /**
+   * Split of the planned units: days for daily/weekdays, weeks for weekly.
+   * Optional only so simplified test fixtures stay valid.
+   */
+  dayUnits?: number;
+  weekUnits?: number;
 }
 
 export interface HabitDayStatus {
@@ -266,6 +279,12 @@ export function buildHabitUnits(input: HabitStatsInput): HabitObligationUnit[] {
     list[0].effectiveFrom,
   );
 
+  if (input.fromKey && cursor < input.fromKey) {
+    cursor = input.fromKey;
+  }
+
+  const fromKey = input.fromKey ?? "";
+
   let openWeek: { monday: string; sum: number; target: number; activeDays: number } | null = null;
 
   const flushWeek = (monday: string, endKey: string): void => {
@@ -313,10 +332,14 @@ export function buildHabitUnits(input: HabitStatsInput): HabitObligationUnit[] {
           flushWeek(openWeek.monday, addDays(openWeek.monday, 6));
         }
 
-        openWeek = { monday, sum: 0, target: version.targetCount, activeDays: 0 };
+        // A week that started before the period is not an obligation of it.
+        openWeek =
+          monday < fromKey
+            ? null
+            : { monday, sum: 0, target: version.targetCount, activeDays: 0 };
       }
 
-      if (version.status === "active" && cursor >= version.startDate) {
+      if (openWeek !== null && version.status === "active" && cursor >= version.startDate) {
         openWeek.activeDays += 1;
         openWeek.sum += counts.get(cursor) ?? 0;
         // The week's target follows its latest day (a mid-week target
@@ -324,7 +347,7 @@ export function buildHabitUnits(input: HabitStatsInput): HabitObligationUnit[] {
         openWeek.target = version.targetCount;
       }
 
-      if (cursor === todayKey || weekMondayOf(addDays(cursor, 1)) !== monday) {
+      if (openWeek !== null && (cursor === todayKey || weekMondayOf(addDays(cursor, 1)) !== monday)) {
         flushWeek(monday, cursor);
       }
 
@@ -373,11 +396,52 @@ export function buildHabitUnits(input: HabitStatsInput): HabitObligationUnit[] {
   return units;
 }
 
+function isTodayDone(input: HabitStatsInput): boolean {
+  const { habit, todayKey } = input;
+  const list = effectiveVersions(habit, input.versions);
+  const version = getVersionForDate(list, todayKey);
+
+  if (version === null || version.status !== "active" || todayKey < version.startDate) {
+    return false;
+  }
+
+  const counts = logsByDate(input.logs);
+
+  if (version.frequency === "weekly") {
+    const monday = weekMondayOf(todayKey);
+    let sum = 0;
+
+    for (let i = 0; i < 7; i += 1) {
+      const day = addDays(monday, i);
+
+      if (day > todayKey) {
+        break;
+      }
+
+      const dayVersion = getVersionForDate(list, day);
+
+      if (dayVersion !== null && dayVersion.status === "active" && day >= dayVersion.startDate) {
+        sum += counts.get(day) ?? 0;
+      }
+    }
+
+    return sum >= version.targetCount;
+  }
+
+  if (version.frequency === "weekdays" && !version.weekdays.includes(weekdayOf(todayKey))) {
+    return false;
+  }
+
+  return (counts.get(todayKey) ?? 0) >= version.targetCount;
+}
+
 export function calculateHabitStats(input: HabitStatsInput): HabitStats {
   const units = buildHabitUnits(input);
   const planned = units.length;
   const completed = units.filter((u) => u.done).length;
   const missed = planned - completed;
+  const dayUnits = units.filter((u) => u.kind === "day").length;
+  const weekUnits = planned - dayUnits;
 
   let currentStreak = 0;
   for (let i = units.length - 1; i >= 0; i -= 1) {
@@ -402,5 +466,8 @@ export function calculateHabitStats(input: HabitStatsInput): HabitStats {
     completionRate: planned === 0 ? null : Math.min(100, Math.round((completed / planned) * 100)),
     currentStreak,
     bestStreak,
+    isDoneToday: isTodayDone(input),
+    dayUnits,
+    weekUnits,
   };
 }

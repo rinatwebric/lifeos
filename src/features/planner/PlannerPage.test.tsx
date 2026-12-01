@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getPreferences, getProfile } from "@/features/settings/api";
 import { listTasks } from "@/features/tasks/api";
 import { localDateTimeToIso } from "@/lib/dates";
-import type { TimeBlock } from "@/types/domain";
+import type { Task, TimeBlock } from "@/types/domain";
 
 import { listBlocks } from "./api";
 import { PlannerPage } from "./PlannerPage";
@@ -30,6 +30,7 @@ vi.mock("./api", () => ({
   createBlock: vi.fn(),
   updateBlock: vi.fn(),
   deleteBlock: vi.fn(),
+  applyPlan: vi.fn(),
 }));
 
 vi.mock("@/features/tasks/api", () => ({ listTasks: vi.fn() }));
@@ -51,6 +52,27 @@ const DATE_KEY = "2026-11-04";
 const NEXT_DATE_KEY = "2026-11-05";
 const NOW = new Date("2026-11-04T08:00:00.000Z");
 const TASK_ID = "123e4567-e89b-12d3-a456-426614174000";
+const OPEN_TASK_ID = "22222222-2222-4222-8222-222222222222";
+
+/** Not the block's task: the panel must offer what the day has not booked. */
+const OPEN_TASK = {
+  id: OPEN_TASK_ID,
+  userId: "user-1",
+  goalId: null,
+  milestoneId: null,
+  title: "Write the report",
+  description: null,
+  priority: "high",
+  status: "todo",
+  dueDate: null,
+  scheduledStart: null,
+  scheduledEnd: null,
+  estimatedDurationMinutes: 60,
+  completedAt: null,
+  recurrenceRuleId: null,
+  createdAt: "2026-11-01T00:00:00.000Z",
+  updatedAt: "2026-11-01T00:00:00.000Z",
+} as unknown as Task;
 
 function at(local: string, dateKey = DATE_KEY): string {
   return localDateTimeToIso(`${dateKey}T${local}`, TIME_ZONE);
@@ -215,6 +237,34 @@ describe("PlannerPage view switch", () => {
       dateKey: "2026-11-06",
       now: expect.any(Date),
     });
+  });
+});
+
+describe("PlannerPage plan generation", () => {
+  it("opens the proposal as a dialog instead of rendering below the fold", async () => {
+    const user = userEvent.setup();
+    renderPage(`/planner?view=day&date=${DATE_KEY}`);
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Generate plan" }));
+
+    expect(await screen.findByRole("dialog", { name: "Plan preview" })).toBeInTheDocument();
+    // Nothing to propose is still an answer: the dialog explains it.
+    expect(await screen.findByText("No open tasks to plan")).toBeInTheDocument();
+  });
+});
+
+describe("PlannerPage scheduling from the task list", () => {
+  it("opens the editor prefilled with the picked task", async () => {
+    vi.mocked(listTasks).mockResolvedValue([OPEN_TASK]);
+    const user = userEvent.setup();
+    renderPage(`/planner?view=day&date=${DATE_KEY}`);
+
+    await user.click(await screen.findByRole("button", { name: "Schedule" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Add a time block" });
+    expect(within(dialog).getByLabelText(/^Task/)).toHaveAttribute("data-value", OPEN_TASK_ID);
   });
 });
 

@@ -2,7 +2,7 @@ import { Outlet } from "react-router-dom";
 
 import { Brand } from "@/components/layout/Brand";
 import { en } from "@/lib/i18n/dictionaries/en";
-import { useMessages } from "@/lib/i18n/I18nContext";
+import { useLanguageSync, useMessages } from "@/lib/i18n/I18nContext";
 
 import { AuthVisual } from "./AuthVisual";
 
@@ -28,10 +28,25 @@ export const AUTH_LAYOUT_COPY = {
  * promise above the form. Auth routes stay outside `AppLayout`.
  */
 export function AuthLayout() {
-  const t = useMessages().auth.layout;
+  const m = useMessages();
+  const t = m.auth.layout;
+  const { locale, setLocale } = useLanguageSync();
+  const nextLocale = locale === "ru" ? "en" : "ru";
 
   return (
-    <div className="motion-page min-h-dvh bg-canvas text-content">
+    <div className="motion-page relative min-h-dvh bg-canvas text-content">
+      <button
+        type="button"
+        data-testid="auth-language-toggle"
+        onClick={() => setLocale(nextLocale)}
+        aria-label={
+          nextLocale === "ru" ? m.settings.languageToRussian : m.settings.languageToEnglish
+        }
+        title={nextLocale === "ru" ? m.settings.languageToRussian : m.settings.languageToEnglish}
+        className="absolute top-4 right-4 z-10 inline-flex min-h-9 cursor-pointer items-center justify-center rounded-pill px-2.5 text-caption text-muted transition-[color,background-color] duration-fast ease-standard hover:bg-surface-raised hover:text-content sm:right-6"
+      >
+        {locale === "ru" ? "RU" : "EN"}
+      </button>
       <div className="mx-auto grid min-h-dvh w-full max-w-[1240px] lg:grid-cols-[minmax(0,1fr)_420px] lg:gap-16 lg:px-12 xl:gap-24 xl:px-16">
         <aside className="hidden lg:flex lg:flex-col lg:py-10">
           <Brand className="-ml-2" />

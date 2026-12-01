@@ -1,17 +1,19 @@
-import { AlertTriangle, CalendarPlus } from "lucide-react";
-import type { ReactNode } from "react";
+import { AlertTriangle } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
-import { EmptyState } from "@/components/ui/EmptyState";
+import { ProgressBar } from "@/components/ui/ProgressBar";
 import { cn } from "@/lib/cn";
 import { toDateKey } from "@/lib/dates";
+import { formatTimeZone } from "@/lib/timezones";
 import { pluralCategory, tmpl } from "@/lib/i18n/format";
 import { useLocale, useMessages } from "@/lib/i18n/I18nContext";
 import type { BlockType } from "@/types/domain";
 
 import { formatDurationMinutes, type PlannerDay, type PlannerDayBlock } from "./usePlannerDay";
+import { decodeDraggedTask, TASK_DRAG_MIME, type DraggedTask } from "./dragTask";
 
 function minutesFromLabel(label: string): number {
   const [hours, minutes] = label.split(":").map(Number);
@@ -32,15 +34,24 @@ function formatTime(now: Date, timeZone: string): string {
   }).format(now);
 }
 
+/** Wall-clock label for now, but only while it lies inside this day's scale. */
+function nowWithinDay(day: PlannerDay, now: Date): string | null {
+  const start = day.scale.startMinutes;
+  const span = Math.max(60, day.scale.endMinutes - start);
+  if (day.dateKey !== toDateKey(now, day.timeZone)) return null;
+  const label = formatTime(now, day.timeZone);
+  const minutes = minutesFromLabel(label);
+  return minutes >= start && minutes <= start + span ? label : null;
+}
+
 function blockCountLabel(
   count: number,
-  t: { blocksOne: string; blocksMany: string },
+  t: { blocksOne: string; blocksFew: string; blocksMany: string },
   locale: "en" | "ru",
 ): string {
   if (count === 1) return t.blocksOne;
-  const cat = pluralCategory(locale, count);
-  void cat;
-  return tmpl(t.blocksMany, { count });
+  const category = pluralCategory(locale, count);
+  return tmpl(category === "few" ? t.blocksFew : t.blocksMany, { count });
 }
 
 function describeConflicts(
@@ -55,27 +66,100 @@ function describeConflicts(
   return t.conflictSleep;
 }
 
-function DayTimeline({ day, now }: { day: PlannerDay; now: Date }) {
-  const m = useMessages();
+function DayTimeline({
+  day,
+  now,
+  onDropTask,
+}: {
+  day: PlannerDay;
+  now: Date;
+  onDropTask?: (task: DraggedTask, startMinutes: number) => void;
+}) {
   const start = day.scale.startMinutes;
   const span = Math.max(60, day.scale.endMinutes - start);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const [trackWidth, setTrackWidth] = useState(0);
+
+  // Block titles only appear when the bar is wide enough to hold them, so the
+  // strip reads as "what is planned" instead of anonymous bars.
+  useEffect(() => {
+    const node = trackRef.current;
+    if (!node) return;
+
+    const measure = (px: number) => {
+      if (px > 0) setTrackWidth(px);
+    };
+
+    measure(node.getBoundingClientRect().width);
+    if (typeof ResizeObserver === "undefined") return;
+
+    const observer = new ResizeObserver((entries) => {
+      measure(entries[0]?.contentRect.width ?? 0);
+    });
+    observer.observe(node);
+
+    return () => observer.disconnect();
+  }, []);
   const ticks = Array.from({ length: 5 }, (_, index) => Math.round(start + (span * index) / 4));
   const nowMs = now.getTime();
-  const nowLabel = formatTime(now, day.timeZone);
-  const nowMinutes = minutesFromLabel(nowLabel);
-  const showNow =
-    day.dateKey === toDateKey(now, day.timeZone) &&
-    nowMinutes >= start &&
-    nowMinutes <= start + span;
-  const nowPercent = ((nowMinutes - start) / span) * 100;
+  const nowLabel = nowWithinDay(day, now);
+  const showNow = nowLabel !== null;
+  const nowPercent = showNow ? ((minutesFromLabel(nowLabel) - start) / span) * 100 : 0;
 
   return (
     <div aria-hidden="true">
-      <div className="relative h-12 border-y border-line">
+      <div
+        data-day-scale
+        ref={trackRef}
+        className={cn(
+          "relative h-14 rounded-control transition-shadow duration-fast",
+          isDragOver && "ring-1 ring-accent",
+        )}
+        onDragOver={(event) => {
+          if (!onDropTask) {
+            return;
+          }
+
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "copy";
+          setIsDragOver(true);
+        }}
+        onDragLeave={() => setIsDragOver(false)}
+        onDrop={(event) => {
+          if (!onDropTask) {
+            return;
+          }
+
+          event.preventDefault();
+          setIsDragOver(false);
+          const task = decodeDraggedTask(event.dataTransfer.getData(TASK_DRAG_MIME));
+
+          if (!task) {
+            return;
+          }
+
+          // Horizontal position → wall time, snapped to 15 minutes so every
+          // drop lands on a readable quarter hour.
+          const rect = event.currentTarget.getBoundingClientRect();
+          const ratio = rect.width > 0 ? (event.clientX - rect.left) / rect.width : 0;
+          const snapped = Math.round((start + ratio * span) / 15) * 15;
+
+          onDropTask(task, Math.min(Math.max(snapped, start), start + span - 15));
+        }}
+      >
+        {/* The window itself: waking hours as a quiet track, so a gap reads as
+            free time instead of as missing data. */}
+        <span
+          className={cn(
+            "absolute inset-0 rounded-control border border-line bg-surface-muted transition-colors duration-fast",
+            isDragOver && "bg-accent-subtle",
+          )}
+        />
         {ticks.map((tick) => (
           <span
             key={tick}
-            className="absolute inset-y-2 w-px bg-line"
+            className="absolute inset-y-2.5 w-px bg-line"
             style={{ left: `${((tick - start) / span) * 100}%` }}
           />
         ))}
@@ -93,38 +177,67 @@ function DayTimeline({ day, now }: { day: PlannerDay; now: Date }) {
           );
           const isCurrent = Date.parse(block.start) <= nowMs && nowMs < Date.parse(block.end);
           const isPast = Date.parse(block.end) <= nowMs;
+          const blockPx = ((width / 100) * trackWidth);
+          const showTitle = blockPx >= 72;
 
           return (
             <span
               key={block.id}
               title={`${block.startLabel}–${block.endLabel} ${block.title}`}
               className={cn(
-                "absolute top-3 h-5 rounded-[4px] border",
+                "absolute top-1/2 h-5 -translate-y-1/2 overflow-hidden rounded-[5px] border transition-colors duration-fast",
                 isCurrent
                   ? "border-accent bg-accent"
                   : isPast
-                    ? "border-transparent bg-muted/25"
-                    : "border-control bg-surface",
+                    ? "border-transparent bg-muted/20"
+                    : "border-accent/40 bg-accent-subtle",
               )}
               style={{ left: `${left}%`, width: `${Math.max(0, width)}%` }}
-            />
+            >
+              {showTitle ? (
+                <span
+                  className={cn(
+                    "absolute inset-0 flex items-center px-1.5 text-[10px] font-medium leading-none",
+                    isCurrent ? "text-accent-content" : isPast ? "text-muted" : "text-content",
+                  )}
+                >
+                  <span className="truncate">{block.title}</span>
+                </span>
+              ) : null}
+            </span>
           );
         })}
         {showNow ? (
-          <span className="absolute inset-y-0 w-px bg-accent" style={{ left: `${nowPercent}%` }} />
+          <>
+            <span className="absolute inset-y-1 w-px bg-accent" style={{ left: `${nowPercent}%` }} />
+            <span
+              className="absolute top-1.5 size-1.5 -translate-x-1/2 rounded-full bg-accent"
+              style={{ left: `${nowPercent}%` }}
+            />
+          </>
         ) : null}
       </div>
       <div className="mt-2 flex justify-between gap-2 text-micro text-muted tabular-nums">
-        {ticks.map((tick) => (
-          <span key={tick}>{minutesToLabel(tick)}</span>
+        {ticks.map((tick, index) => (
+          <span key={tick} className={cn(index % 2 === 1 && "hidden sm:inline")}>
+            {tick === 1440 ? "24:00" : minutesToLabel(tick)}
+          </span>
         ))}
       </div>
-      {showNow ? (
-        <p className="mt-1 text-micro font-medium text-accent tabular-nums">
-          {m.common.now} {nowLabel}
-        </p>
-      ) : null}
     </div>
+  );
+}
+
+/** «Сейчас 13:40» — caption for the marker on the scale, not a second axis label. */
+function NowBadge({ day, now }: { day: PlannerDay; now: Date }) {
+  const m = useMessages();
+  const label = nowWithinDay(day, now);
+  if (!label) return null;
+
+  return (
+    <span className="text-micro font-medium text-accent tabular-nums">
+      {m.common.now} {label}
+    </span>
   );
 }
 
@@ -270,13 +383,16 @@ export interface DayViewProps {
   isLoading: boolean;
   isError: boolean;
   onRetry: () => void;
-  /** Next step for the empty state; the page supplies the link. */
-  emptyAction?: ReactNode;
   /**
    * Opens the block editor. Without it the rows stay static text, so the view
    * keeps working for readers that only render the day.
    */
   onEditBlock?: (block: PlannerDayBlock) => void;
+  /**
+   * A task dropped on the timeline: the view resolves the drop position to a
+   * snapped start time and hands both to the page, which owns the editor.
+   */
+  onDropTask?: (task: DraggedTask, startMinutes: number) => void;
 }
 
 export function DayView({
@@ -284,14 +400,23 @@ export function DayView({
   isLoading,
   isError,
   onRetry,
-  emptyAction,
   onEditBlock,
+  onDropTask,
 }: DayViewProps) {
   const m = useMessages();
   const t = m.planner;
   const locale = useLocale();
   const now = new Date();
   const nowMs = now.getTime();
+  // Capacity the planner measures against: booked time plus the free windows
+  // left inside the waking hours. Unknown waking hours make it unknowable,
+  // not zero.
+  const capacityTotal = day.hasWakingHours ? day.totals.scheduled + day.totals.free : null;
+  const typeTotals = [
+    { key: "task", label: t.task, minutes: day.totals.task },
+    { key: "break", label: t.break, minutes: day.totals.break },
+    { key: "personal", label: t.personal, minutes: day.totals.personal },
+  ].filter((stat) => stat.minutes > 0);
 
   if (isLoading) {
     return <DayViewSkeleton />;
@@ -302,31 +427,56 @@ export function DayView({
   }
 
   if (day.isEmpty) {
+    // One surface, one instruction: the scale itself is the drop target, and
+    // the task panel above already carries the next step. A second empty-state
+    // card would only repeat the same three sentences.
     return (
-      <EmptyState
-        icon={CalendarPlus}
-        title={t.nothingPlannedDay}
-        description={t.nothingPlannedDayHintLong}
-        action={emptyAction}
-      />
+      <Card className="space-y-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-ui font-medium text-content">{t.dayScale}</h2>
+          <NowBadge day={day} now={now} />
+        </div>
+        <p className="text-micro text-muted text-pretty">{t.dropHint}</p>
+        <DayTimeline day={day} now={now} onDropTask={onDropTask} />
+      </Card>
     );
   }
 
   return (
     <div className="space-y-6">
       <Card className="space-y-4">
-        <h2 className="text-ui font-medium text-content">{t.daySummary}</h2>
-        <DayTimeline day={day} now={now} />
-        <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-          <DayStat label={t.scheduled} minutes={day.totals.scheduled} />
-          <DayStat label={t.task} minutes={day.totals.task} />
-          <DayStat label={t.break} minutes={day.totals.break} />
-          <DayStat label={t.personal} minutes={day.totals.personal} />
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-ui font-medium text-content">{t.daySummary}</h2>
+          <NowBadge day={day} now={now} />
+        </div>
+        <DayTimeline day={day} now={now} onDropTask={onDropTask} />
+        {/* Only what happened: zero types are noise, and «scheduled» is the
+            capacity line's job, so the breakdown never repeats it. */}
+        <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+          {typeTotals.map((stat) => (
+            <DayStat key={stat.key} label={stat.label} minutes={stat.minutes} />
+          ))}
           <DayStat label={t.free} minutes={day.totals.free} unavailable={!day.hasWakingHours} />
         </dl>
+        {capacityTotal !== null ? (
+          <div className="space-y-1.5">
+            <ProgressBar
+              value={(day.totals.scheduled / capacityTotal) * 100}
+              label={t.capacityAria}
+            />
+            <p className="text-micro text-muted tabular-nums">
+              {tmpl(t.capacity, {
+                used: formatDurationMinutes(day.totals.scheduled, locale),
+                total: formatDurationMinutes(capacityTotal, locale),
+              })}
+            </p>
+          </div>
+        ) : null}
         <p className="text-micro text-muted tabular-nums">
-          {tmpl(t.timesIn, { timeZone: day.timeZone })} ·{" "}
-          {tmpl(t.dayRuns, { start: day.scale.startLabel, end: day.scale.endLabel })}
+          {tmpl(t.timesIn, { timeZone: formatTimeZone(day.timeZone, locale) ?? day.timeZone })} ·{" "}
+          <span className="whitespace-nowrap">
+            {tmpl(t.dayRuns, { start: day.scale.startLabel, end: day.scale.endLabel })}
+          </span>
         </p>
         {day.hasConflicts ? (
           <div className="flex items-start gap-2 rounded-control border border-danger-border bg-danger-subtle p-3">

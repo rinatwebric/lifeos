@@ -577,6 +577,31 @@ describe("planDay", () => {
     expect(result.doesNotFit).toEqual([]);
   });
 
+  it("re-plans a task whose block already ended earlier today", () => {
+    const slipped = makeTask({ id: "slipped", estimatedDurationMinutes: 60 });
+    const ended = {
+      ...makeBlock("ended", "2026-11-05T09:00:00.000Z", "2026-11-05T10:00:00.000Z"),
+      taskId: "slipped",
+      blockType: "task" as const,
+    };
+
+    const result = planDay({
+      ...dayInput,
+      now: new Date("2026-11-05T11:00:00.000Z"),
+      blocks: [ended],
+      tasks: [slipped],
+    });
+
+    expect(result.alreadyPlanned).toEqual([]);
+    expect(result.slots).toEqual([
+      expect.objectContaining({
+        taskId: "slipped",
+        start: "2026-11-05T11:00:00.000Z",
+        end: "2026-11-05T12:00:00.000Z",
+      }),
+    ]);
+  });
+
   it("does not re-plan a task that already has a block that day", () => {
     const planned = makeTask({ id: "planned", estimatedDurationMinutes: 60 });
     const fresh = makeTask({ id: "fresh", estimatedDurationMinutes: 60 });

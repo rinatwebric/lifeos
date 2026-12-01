@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { ProgressBar } from "@/components/ui/ProgressBar";
 import { WeeklyReview } from "@/features/analytics/WeeklyReview";
 import {
   bucketize,
@@ -20,12 +21,13 @@ import {
 } from "@/features/analytics/summary";
 import { useGoals } from "@/features/goals/hooks";
 import { useHabitsWithStats } from "@/features/habits/hooks";
+import { calculateHabitStats } from "@/lib/habits";
 import { getProfile, profileQueryKey } from "@/features/settings/api";
 import { useTasks } from "@/features/tasks/hooks";
 import { isTaskOverdue, toDateKey } from "@/lib/dates";
 import { cn } from "@/lib/cn";
 import { tmpl } from "@/lib/i18n/format";
-import { useLocale, useMessages } from "@/lib/i18n/I18nContext";
+import { useLocale, useMessages, type Messages } from "@/lib/i18n/I18nContext";
 
 const PERIODS: AnalyticsPeriod[] = ["day", "week", "month", "year"];
 const AXIS_TICK = { fill: "var(--color-muted)", fontSize: 12 };
@@ -46,6 +48,108 @@ function ChartShell({ title, children }: { title: string; children: React.ReactN
     <Card>
       <h2 className="text-[15px] font-medium text-content">{title}</h2>
       <div className="mt-4 h-64 min-w-0">{children}</div>
+    </Card>
+  );
+}
+
+function habitUnitLabel(
+  stats: { planned: number; dayUnits?: number; weekUnits?: number },
+  t: Messages["analytics"],
+): string {
+  const days = stats.dayUnits ?? stats.planned;
+  const weeks = stats.weekUnits ?? 0;
+
+  if (weeks === 0) {
+    return stats.planned === 1 ? t.unitDayOne : t.unitDayMany;
+  }
+
+  if (days === 0) {
+    return stats.planned === 1 ? t.unitWeekOne : t.unitWeekMany;
+  }
+
+  return t.unitMixed;
+}
+
+interface ProgressRow {
+  key: string;
+  name: string;
+  value: number;
+  meta: string;
+  ariaLabel: string;
+}
+
+function ProgressList({
+  title,
+  rows,
+  emptyText,
+}: {
+  title: string;
+  rows: ProgressRow[];
+  emptyText: string;
+}) {
+  return (
+    <Card className="overflow-hidden p-0">
+      <h2 className="border-b border-line px-5 py-4 text-[15px] font-medium text-content">
+        {title}
+      </h2>
+      {rows.length === 0 ? (
+        <p className="px-5 py-4 text-ui text-muted text-pretty">{emptyText}</p>
+      ) : (
+        <ul className="divide-y divide-line">
+          {rows.map((row) => (
+            <li key={row.key} className="px-5 py-3.5">
+              <div className="flex items-baseline justify-between gap-4">
+                <span className="min-w-0 truncate text-ui text-content">{row.name}</span>
+                <span className="shrink-0 text-ui font-medium text-content tabular-nums">
+                  {row.value}%
+                </span>
+              </div>
+              <div className="mt-2">
+                <ProgressBar value={row.value} label={row.ariaLabel} />
+              </div>
+              <p className="mt-1.5 text-micro text-muted">{row.meta}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+function CategoryList({
+  title,
+  rows,
+}: {
+  title: string;
+  rows: { category: string; count: number }[];
+}) {
+  const max = Math.max(...rows.map((row) => row.count), 1);
+
+  return (
+    <Card className="overflow-hidden p-0">
+      <h2 className="border-b border-line px-5 py-4 text-[15px] font-medium text-content">
+        {title}
+      </h2>
+      <ul className="divide-y divide-line">
+        {[...rows]
+          .sort((a, b) => b.count - a.count || a.category.localeCompare(b.category))
+          .map((row) => (
+            <li key={row.category} className="px-5 py-3.5">
+              <div className="flex items-baseline justify-between gap-4">
+                <span className="min-w-0 truncate text-ui text-content">{row.category}</span>
+                <span className="shrink-0 text-ui font-medium text-content tabular-nums">
+                  {row.count}
+                </span>
+              </div>
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-control/35" aria-hidden="true">
+                <div
+                  className="h-full rounded-full bg-progress"
+                  style={{ width: `${(row.count / max) * 100}%` }}
+                />
+              </div>
+            </li>
+          ))}
+      </ul>
     </Card>
   );
 }
@@ -166,35 +270,78 @@ export function AnalyticsPage() {
     [activeGoals],
   );
 
-  const habitRates = useMemo(
-    () =>
-      habitsBundle.rows
-        .filter((r) => r.stats.planned > 0)
-        .map((r) => ({ name: r.habit.title, rate: r.stats.completionRate ?? 0 })),
-    [habitsBundle.rows],
-  );
   const plannedHabitRows = useMemo(
     () => habitsBundle.rows.filter((r) => r.stats.planned > 0),
     [habitsBundle.rows],
   );
+  const habitTotals = useMemo(() => {
+    const sum = plannedHabitRows.reduce(
+      (acc, r) => ({
+        done: acc.done + r.stats.completed,
+        planned: acc.planned + r.stats.planned,
+        days: acc.days + (r.stats.dayUnits ?? r.stats.planned),
+        weeks: acc.weeks + (r.stats.weekUnits ?? 0),
+      }),
+      { done: 0, planned: 0, days: 0, weeks: 0 },
+    );
+
+    return {
+      ...sum,
+      rate: sum.planned === 0 ? 0 : Math.round((sum.done / sum.planned) * 100),
+      unit: habitUnitLabel(
+        { planned: sum.planned, dayUnits: sum.days, weekUnits: sum.weeks },
+        t,
+      ),
+    };
+  }, [plannedHabitRows, t]);
+  const habitRows = useMemo(
+    () =>
+      plannedHabitRows
+        .map((r) => ({
+          key: r.habit.id,
+          name: r.habit.title,
+          value: r.stats.completionRate ?? 0,
+          meta: `${tmpl(t.unitsDone, { done: r.stats.completed, planned: r.stats.planned })} ${habitUnitLabel(r.stats, t)}`,
+          ariaLabel: tmpl(t.habitRateAria, { title: r.habit.title }),
+        }))
+        .sort((a, b) => b.value - a.value || a.name.localeCompare(b.name)),
+    [plannedHabitRows, t],
+  );
+  const goalRows = useMemo(
+    () =>
+      activeGoals
+        .map((g) => ({
+          key: g.id,
+          name: g.title,
+          value: g.progress,
+          meta: (m.enums.category as Record<string, string>)[g.category] ?? g.category,
+          ariaLabel: tmpl(t.goalProgressAria, { title: g.title }),
+        }))
+        .sort((a, b) => b.value - a.value || a.name.localeCompare(b.name)),
+    [activeGoals, m.enums.category, t],
+  );
 
   const weekFrom = useMemo(() => getPeriodRange("week", todayKey).from, [todayKey]);
-  const reviewLines = useMemo(
-    () =>
-      buildWeeklyReview(
-        {
-          tasks,
-          goals,
-          habitRows: habitsBundle.rows,
-          weekFrom,
-          todayKey,
-          timeZone,
-        },
-        locale,
-        m.weeklyReview,
-      ),
-    [tasks, goals, habitsBundle.rows, weekFrom, todayKey, timeZone, locale, m.weeklyReview],
-  );
+  const reviewLines = useMemo(() => {
+    // The review always covers the current week, even when the page is
+    // filtered to a day, month or year.
+    const habitRows = habitsBundle.rows.map((row) => ({
+      habit: row.habit,
+      stats: calculateHabitStats({
+        habit: row.habit,
+        versions: row.versions,
+        logs: row.logs,
+        todayKey,
+        fromKey: weekFrom,
+      }),
+    }));
+
+    return buildWeeklyReview(
+      { tasks, goals, habitRows, weekFrom, todayKey, timeZone },
+      locale,
+      m.weeklyReview,
+    );
+  }, [tasks, goals, habitsBundle.rows, weekFrom, todayKey, timeZone, locale, m.weeklyReview]);
 
   const refetchAll = (): void => {
     void tasksQuery.refetch();
@@ -358,17 +505,26 @@ export function AnalyticsPage() {
               <div className="p-5">
                 <h2 className="text-[15px] font-medium text-content">{t.habitsTitle}</h2>
                 {plannedHabitRows.length === 0 ? (
-                  <p className="mt-3 text-ui text-muted">{t.emptyHabits}</p>
+                  <p className="mt-3 text-ui text-muted text-pretty">
+                    {habitsBundle.rows.length === 0 ? t.emptyHabits : t.noHabitObligations}
+                  </p>
                 ) : (
                   <>
                     <p className="mt-4 text-[26px] leading-tight font-semibold tracking-[-0.02em] text-content tabular-nums">
-                      {tmpl(t.unitsDone, {
-                        done: plannedHabitRows.reduce((s, r) => s + r.stats.completed, 0),
-                        planned: plannedHabitRows.reduce((s, r) => s + r.stats.planned, 0),
-                      })}
+                      {habitTotals.rate}%
                     </p>
-                    <p className="mt-2 text-caption text-muted">{t.unitsDoneLabel}</p>
+                    <p className="mt-2 text-caption text-muted">{t.habitRateLabel}</p>
                     <dl className="mt-5 space-y-2 text-caption tabular-nums">
+                      <div className="flex items-baseline justify-between gap-4">
+                        <dt className="text-muted">{t.habitDoneLabel}</dt>
+                        <dd className="shrink-0 text-right text-content">
+                          {tmpl(t.unitsDone, {
+                            done: habitTotals.done,
+                            planned: habitTotals.planned,
+                          })}{" "}
+                          {habitTotals.unit}
+                        </dd>
+                      </div>
                       <div className="flex items-baseline justify-between gap-4">
                         <dt className="text-muted">{t.habitsWithObligations}</dt>
                         <dd className="shrink-0 text-right text-content">
@@ -400,10 +556,12 @@ export function AnalyticsPage() {
                     contentStyle={TOOLTIP_STYLE}
                     itemStyle={{ color: "var(--color-content)" }}
                     labelStyle={TOOLTIP_LABEL_STYLE}
+                    separator=" "
                     cursor={TOOLTIP_CURSOR}
                   />
                   <Bar
                     dataKey="completed"
+                    name={t.seriesCompleted}
                     fill={SERIES_FILL}
                     maxBarSize={24}
                     radius={[4, 4, 0, 0]}
@@ -416,130 +574,23 @@ export function AnalyticsPage() {
           )}
 
           {categories.length > 0 ? (
-            <ChartShell title={t.categoriesTitle}>
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={categories} layout="vertical">
-                  <CartesianGrid strokeDasharray="3 3" stroke={GRID_STROKE} horizontal={false} />
-                  <XAxis
-                    type="number"
-                    allowDecimals={false}
-                    tick={AXIS_TICK}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    type="category"
-                    dataKey="category"
-                    tick={AXIS_TICK}
-                    width={120}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <Tooltip
-                    contentStyle={TOOLTIP_STYLE}
-                    itemStyle={{ color: "var(--color-content)" }}
-                    labelStyle={TOOLTIP_LABEL_STYLE}
-                    cursor={TOOLTIP_CURSOR}
-                  />
-                  <Bar
-                    dataKey="count"
-                    fill={SERIES_FILL}
-                    maxBarSize={24}
-                    radius={[0, 4, 4, 0]}
-                    animationDuration={700}
-                    animationEasing="ease-out"
-                  />
-                </BarChart>
-              </ResponsiveContainer>
-            </ChartShell>
+            <CategoryList title={t.categoriesTitle} rows={categories} />
           ) : null}
 
           {activeGoals.length > 0 ? (
-            <ChartShell title={t.goalsProgressTitle}>
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={activeGoals.map((g) => ({ name: g.title, progress: g.progress }))}
-                  layout="vertical"
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke={GRID_STROKE} horizontal={false} />
-                  <XAxis
-                    type="number"
-                    domain={[0, 100]}
-                    tick={AXIS_TICK}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    type="category"
-                    dataKey="name"
-                    tick={AXIS_TICK}
-                    width={120}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <Tooltip
-                    contentStyle={TOOLTIP_STYLE}
-                    itemStyle={{ color: "var(--color-content)" }}
-                    labelStyle={TOOLTIP_LABEL_STYLE}
-                    cursor={TOOLTIP_CURSOR}
-                  />
-                  <Bar
-                    dataKey="progress"
-                    fill={SERIES_FILL}
-                    maxBarSize={24}
-                    radius={[0, 4, 4, 0]}
-                    animationDuration={700}
-                    animationEasing="ease-out"
-                  />
-                </BarChart>
-              </ResponsiveContainer>
-            </ChartShell>
+            <ProgressList
+              title={t.goalsProgressTitle}
+              rows={goalRows}
+              emptyText={t.emptyGoals}
+            />
           ) : null}
 
-          {habitRates.length > 0 ? (
-            habitRates.every((habit) => habit.rate === 0) ? (
-              <Card>
-                <h2 className="text-[15px] font-medium text-content">{t.habitsCompletionTitle}</h2>
-                <p className="mt-2 text-ui text-muted text-pretty">{t.emptyCompletions}</p>
-              </Card>
-            ) : (
-              <ChartShell title={t.habitsCompletionTitle}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={habitRates} layout="vertical">
-                    <CartesianGrid strokeDasharray="3 3" stroke={GRID_STROKE} horizontal={false} />
-                    <XAxis
-                      type="number"
-                      domain={[0, 100]}
-                      tick={AXIS_TICK}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      type="category"
-                      dataKey="name"
-                      tick={AXIS_TICK}
-                      width={120}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <Tooltip
-                      contentStyle={TOOLTIP_STYLE}
-                      itemStyle={{ color: "var(--color-content)" }}
-                      labelStyle={TOOLTIP_LABEL_STYLE}
-                      cursor={TOOLTIP_CURSOR}
-                    />
-                    <Bar
-                      dataKey="rate"
-                      fill={SERIES_FILL}
-                      maxBarSize={24}
-                      radius={[0, 4, 4, 0]}
-                      animationDuration={700}
-                      animationEasing="ease-out"
-                    />
-                  </BarChart>
-                </ResponsiveContainer>
-              </ChartShell>
-            )
+          {habitsBundle.rows.length > 0 ? (
+            <ProgressList
+              title={t.habitsCompletionTitle}
+              rows={habitRows}
+              emptyText={t.noHabitObligations}
+            />
           ) : null}
 
           <WeeklyReview lines={reviewLines} />

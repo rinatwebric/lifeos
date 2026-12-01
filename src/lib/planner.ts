@@ -867,6 +867,9 @@ function firstWorkOverlap(range: RangeMs, input: FindConflictsInput): number | n
  * `plannerDayBounds` reads — never a UTC calendar date) is reported in
  * `alreadyPlanned` with the earliest overlapping block and takes no slot.
  * Its block still cuts the free windows, so no other task is placed into it.
+ * Exception (replan): a block that ended before `now` on today's date no
+ * longer counts — the task was not finished and the remaining day is planned
+ * again.
  */
 export function planDay(input: PlanDayInput): PlanDayResult {
   const initial = computeFreeWindows({
@@ -908,6 +911,13 @@ export function planDay(input: PlanDayInput): PlanDayResult {
     const range = parseBlockRange(block);
 
     if (!range || range.end <= dayStartMs || range.start >= dayEndMs) {
+      continue;
+    }
+
+    // Replan: a block that already ended earlier today no longer reserves its
+    // task — an unfinished task comes back into the proposal for the time that
+    // is left. Upcoming blocks keep the task out, as before.
+    if (input.dateKey === todayKey && range.end <= nowMs) {
       continue;
     }
 

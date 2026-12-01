@@ -11,23 +11,16 @@ import { GoalFormDialog } from "@/features/goals/components/GoalFormDialog";
 import { MilestoneList } from "@/features/goals/components/MilestoneList";
 import { GoalServiceError } from "@/features/goals/errors";
 import { useGoal, useMilestones } from "@/features/goals/hooks";
+import { formatDateKey, formatDateKeyRange } from "@/lib/dates";
 import { calculateGoalProgress } from "@/lib/progress";
 import { tmpl } from "@/lib/i18n/format";
 import { useMessages, useIntlLocale } from "@/lib/i18n/I18nContext";
-import type { Goal } from "@/types/domain";
 
 const BACK_LINK_CLASS =
   "inline-flex min-h-11 items-center gap-1.5 text-ui font-medium text-muted transition-colors duration-fast ease-standard hover:text-content";
 
 const SECONDARY_LINK_CLASS =
   "inline-flex min-h-11 items-center justify-center rounded-pill border border-control px-4 text-ui font-medium text-content transition-[background-color,color] duration-fast ease-standard hover:bg-surface-raised";
-
-function formatDateRange(goal: Goal, started: string): string {
-  if (goal.targetDate) {
-    return `${goal.startDate} – ${goal.targetDate}`;
-  }
-  return started;
-}
 
 function BackLink({ label }: { label: string }) {
   return (
@@ -41,7 +34,7 @@ function BackLink({ label }: { label: string }) {
 export function GoalDetailPage() {
   const m = useMessages();
   const t = m.goals;
-  void useIntlLocale();
+  const intlLocale = useIntlLocale();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const goalQuery = useGoal(id);
@@ -121,6 +114,9 @@ export function GoalDetailPage() {
     progress: goal.progress,
     milestones: milestones.map((milestone) => ({ status: milestone.status })),
   });
+  const dates = goal.targetDate
+    ? formatDateKeyRange(goal.startDate, goal.targetDate, intlLocale)
+    : tmpl(t.started, { date: formatDateKey(goal.startDate, intlLocale) });
 
   return (
     <div className="space-y-6">
@@ -153,7 +149,7 @@ export function GoalDetailPage() {
                 {t.edit}
               </Button>
               <Button
-                variant="ghost"
+                variant="danger"
                 size="md"
                 className="relative after:absolute after:-inset-1 after:content-['']"
                 onClick={() => setDeletingGoal(true)}
@@ -174,9 +170,7 @@ export function GoalDetailPage() {
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-caption text-muted">
             <span className="inline-flex items-center gap-1.5">
               <CalendarDays className="size-4 shrink-0" aria-hidden="true" />
-              <span className="tabular-nums">
-                {formatDateRange(goal, tmpl(t.started, { date: goal.startDate }))}
-              </span>
+              <span className="tabular-nums">{dates}</span>
             </span>
           </div>
         </section>
@@ -202,7 +196,7 @@ export function GoalDetailPage() {
             {goal.progressMode === "manual" ? (
               <button
                 type="button"
-                className="mt-4 block min-h-11 w-full cursor-pointer text-left text-caption text-muted underline decoration-line underline-offset-4 transition-colors duration-fast ease-standard hover:text-content"
+                className="mt-4 block min-h-11 w-full cursor-pointer text-left text-caption text-muted underline-offset-4 transition-colors duration-fast ease-standard hover:text-content hover:underline"
                 onClick={() => setEditingGoal(true)}
               >
                 {t.switchToMilestones}

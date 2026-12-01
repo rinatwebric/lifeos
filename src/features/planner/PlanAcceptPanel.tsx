@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { Card } from "@/components/ui/Card";
+import { Dialog } from "@/components/ui/Dialog";
 import { getPreferences, preferencesQueryKey } from "@/features/settings/api";
 import { isoToLocalDateTime } from "@/lib/dates";
 import { useMessages } from "@/lib/i18n/I18nContext";
@@ -39,6 +39,8 @@ export interface PlanAcceptPanelProps {
   timeZone: string;
   now: Date;
   onClose: () => void;
+  /** Called after a successful write with the number of blocks created. */
+  onApplied?: (blockCount: number) => void;
 }
 
 /**
@@ -107,7 +109,13 @@ function toEditedPreview(
   };
 }
 
-export function PlanAcceptPanel({ dateKey, timeZone, now, onClose }: PlanAcceptPanelProps) {
+export function PlanAcceptPanel({
+  dateKey,
+  timeZone,
+  now,
+  onClose,
+  onApplied,
+}: PlanAcceptPanelProps) {
   const m = useMessages();
   const t = m.planner;
   const { preview, isLoading, isError, retry } = usePlanPreview({ dateKey, now });
@@ -223,7 +231,11 @@ export function PlanAcceptPanel({ dateKey, timeZone, now, onClose }: PlanAcceptP
       });
 
       if (result.blocks.length > 0) {
-        onClose();
+        if (onApplied) {
+          onApplied(result.blocks.length);
+        } else {
+          onClose();
+        }
       } else {
         setSavedNotice(t.alreadyPlannedNotice);
       }
@@ -235,46 +247,55 @@ export function PlanAcceptPanel({ dateKey, timeZone, now, onClose }: PlanAcceptP
   const editedPreview = previewReady && slots !== null ? toEditedPreview(preview, slots) : preview;
 
   return (
-    <div className="space-y-4">
-      {previewReady && editableSlots.length > 0 ? (
-        <Card className="space-y-4">
-          <PlanSlotEditor
-            slots={editableSlots}
-            timeZone={timeZone}
-            warnings={warnings}
-            acknowledged={acknowledged}
-            ackError={ackError}
-            onAcknowledgeChange={(next) => {
-              setAcknowledgedKey(next ? warningsKey : null);
-              setAckError(null);
-            }}
-            onChangeSlot={handleChangeSlot}
-          />
-        </Card>
-      ) : null}
+    <Dialog
+      open
+      onClose={onClose}
+      title={t.planPreview}
+      description={t.notSavedHint}
+      wide
+      sheet
+    >
+      <div className="space-y-6">
+        {submitError ? (
+          <p role="alert" className="text-ui text-danger">
+            {submitError}
+          </p>
+        ) : null}
 
-      {submitError ? (
-        <p role="alert" className="text-ui text-danger">
-          {submitError}
-        </p>
-      ) : null}
+        {savedNotice ? (
+          <p role="status" className="text-ui text-muted">
+            {savedNotice}
+          </p>
+        ) : null}
 
-      {savedNotice ? (
-        <p role="status" className="text-ui text-muted">
-          {savedNotice}
-        </p>
-      ) : null}
-
-      <PlanPreview
-        preview={editedPreview}
-        isLoading={isLoading}
-        isError={isError}
-        onRetry={retry}
-        onAccept={() => void handleAccept()}
-        onRegenerate={handleRegenerate}
-        onCancel={onClose}
-        isSaving={applyPlan.isPending}
-      />
-    </div>
+        <PlanPreview
+          preview={editedPreview}
+          embedded
+          slotEditor={
+            previewReady && editableSlots.length > 0 ? (
+              <PlanSlotEditor
+                slots={editableSlots}
+                timeZone={timeZone}
+                warnings={warnings}
+                acknowledged={acknowledged}
+                ackError={ackError}
+                onAcknowledgeChange={(next) => {
+                  setAcknowledgedKey(next ? warningsKey : null);
+                  setAckError(null);
+                }}
+                onChangeSlot={handleChangeSlot}
+              />
+            ) : null
+          }
+          isLoading={isLoading}
+          isError={isError}
+          onRetry={retry}
+          onAccept={() => void handleAccept()}
+          onRegenerate={handleRegenerate}
+          onCancel={onClose}
+          isSaving={applyPlan.isPending}
+        />
+      </div>
+    </Dialog>
   );
 }

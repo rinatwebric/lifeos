@@ -55,7 +55,7 @@ export const SETTINGS_COPY = {
 } as const;
 
 /**
- * Section headings plus the two grouping hints the dictionaries do not own.
+ * Section headings plus the grouping hints the dictionaries do not own.
  * Every field label, field hint, status and action still comes from i18n.
  */
 const SECTION_COPY = {
@@ -214,9 +214,9 @@ export function SettingsPage() {
         </div>
       </Card>
 
-      <Card className="space-y-4 p-6">
+      <Card className="space-y-4 p-6 lg:hidden">
         <SectionHeading title={sections.display} hint={sections.displayHint} />
-        <DisplayControls />
+        <DisplayControls variant="tiles" />
       </Card>
 
       <Card className="space-y-5 p-6">

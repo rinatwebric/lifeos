@@ -241,7 +241,7 @@ describe("PlanPreview", () => {
     expect(stats.getByText("Left to place")).toBeInTheDocument();
     expect(stats.getByText("Needs an estimate")).toBeInTheDocument();
     expect(stats.getAllByText("None")).toHaveLength(2);
-    expect(screen.getByText("Times shown in Europe/Berlin.")).toBeInTheDocument();
+    expect(screen.getByText(/Times shown in Berlin/)).toBeInTheDocument();
     expect(screen.getByText("2 slots")).toBeInTheDocument();
   });
 

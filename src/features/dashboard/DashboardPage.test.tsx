@@ -261,6 +261,69 @@ describe("DashboardPage", () => {
     expect(screen.queryByText("Tomorrow work")).not.toBeInTheDocument();
   });
 
+  it("shows Today instead of a stale time for a task scheduled on another day", async () => {
+    const today = todayKey();
+    const staleStart = new Date(Date.now() - 5 * 86_400_000).toISOString();
+    stubDashboard({
+      todayTasks: [
+        makeTask({
+          id: "t-stale",
+          title: "Review today's priorities",
+          dueDate: today,
+          scheduledStart: staleStart,
+          scheduledEnd: new Date(Date.parse(staleStart) + 30 * 60_000).toISOString(),
+        }),
+      ],
+      todoTasks: [],
+      goals: [],
+      slices: [],
+    });
+    renderDashboard();
+
+    const row = (await screen.findByText("Review today's priorities")).closest("li") as HTMLElement;
+    expect(within(row).getByText("Today")).toBeInTheDocument();
+    expect(within(row).queryByText(/\d{1,2}:\d{2}/)).not.toBeInTheDocument();
+  });
+
+  it("shows the time from today's block, not the task mirror", async () => {
+    const today = todayKey();
+    stubDashboard({
+      todayTasks: [
+        makeTask({
+          id: "t-block",
+          title: "Deep work",
+          dueDate: today,
+          scheduledStart: new Date(Date.now() - 5 * 86_400_000).toISOString(),
+        }),
+      ],
+      todoTasks: [],
+      goals: [],
+      slices: [],
+      schedule: makeSchedule({
+        blocks: [
+          {
+            id: "b1",
+            blockType: "task",
+            title: "Deep work",
+            taskId: "t-block",
+            start: `${today}T09:00:00.000Z`,
+            end: `${today}T10:00:00.000Z`,
+            startLabel: "15:00",
+            endLabel: "16:00",
+            durationMinutes: 60,
+          },
+        ],
+        dayBlockCount: 1,
+        isEmpty: false,
+      }),
+    });
+    renderDashboard();
+
+    const row = (await screen.findByText("Deep work")).closest("li") as HTMLElement;
+    expect(within(row).getByText("15:00")).toBeInTheDocument();
+    expect(within(row).queryByText("Today")).not.toBeInTheDocument();
+  });
+
   it("derives active goal progress from milestones with the remainder", async () => {
     stubDashboard({
       todayTasks: [],
@@ -325,7 +388,7 @@ describe("DashboardPage", () => {
 
     const heading = await screen.findByRole("heading", { name: "Today's blocks" });
     const card = heading.closest("section") as HTMLElement;
-    expect(within(card).getByText("Nothing scheduled today")).toBeInTheDocument();
+    expect(within(card).getByText("No time blocks scheduled today")).toBeInTheDocument();
     expect(
       within(card).getByText(/Time blocks you plan for today show up here/),
     ).toBeInTheDocument();

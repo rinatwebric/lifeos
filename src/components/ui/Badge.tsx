@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 import { cn } from "@/lib/cn";
 
-type BadgeTone = "neutral" | "accent" | "outline" | "danger";
+type BadgeTone = "neutral" | "accent" | "outline" | "danger" | "success" | "warning";
 
 interface BadgeProps {
   children: ReactNode;
@@ -15,6 +15,8 @@ const TONE_CLASSES: Record<BadgeTone, string> = {
   accent: "border border-accent-border bg-accent-subtle text-accent",
   outline: "border border-line text-muted",
   danger: "border border-danger-border bg-danger-subtle text-danger",
+  success: "border border-success-border bg-success-subtle text-success",
+  warning: "border border-warning-border bg-warning-subtle text-warning",
 };
 
 export function Badge({ children, tone = "neutral", className }: BadgeProps) {
