@@ -108,6 +108,19 @@ AI provider keys and `service_role` stay in the Supabase Edge Function environme
 - **SQL checks:** `scripts/verify-habit-history.mjs` (PGlite: migrations, two-user RLS,
   rollback) and `scripts/verify-rls.mjs`.
 
+## Demo keep-alive
+
+The Supabase free project pauses after a week without activity. A Vercel Cron runs
+`GET /api/keepalive` once a day; it performs a lightweight PostgREST read on
+`profiles` (RLS returns an empty list), which counts as project activity.
+
+- Schedule: `0 4 * * *` UTC in `vercel.json`.
+- Manual check: https://lifeos-sepia-mu.vercel.app/api/keepalive
+- Requires `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in Vercel.
+
+If the project still sleeps, restore it in the Supabase dashboard (Settings → General).
+For real clients, Supabase Pro removes pausing and adds backups.
+
 ## Known limitations
 
 - Email confirmation is disabled and no email is sent; password reset is handled through

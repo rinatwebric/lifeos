@@ -125,6 +125,19 @@ http://localhost:5173. Без заполненного `.env.local` прилож
 - **SQL-проверки:** `node scripts/verify-habit-history.mjs` (PGlite, миграции, RLS двух
   пользователей, rollback) и `node scripts/verify-rls.mjs`.
 
+## Keep-alive демо
+
+Free-проект Supabase засыпает после недели без активности. Vercel Cron раз в сутки
+вызывает `GET /api/keepalive`: функция делает лёгкий PostgREST-запрос к `profiles`
+(RLS возвращает пустой список) и тем самым отмечает активность проекта.
+
+- Расписание: `0 4 * * *` UTC в `vercel.json`.
+- Проверить вручную: https://lifeos-sepia-mu.vercel.app/api/keepalive
+- Нужны env `VITE_SUPABASE_URL` и `VITE_SUPABASE_ANON_KEY` в Vercel (те же, что у клиента).
+
+Если проект всё-таки уснул — разбудить в Supabase Dashboard (Settings → General).
+Для реальных клиентов лучше Supabase Pro: пауз нет, есть бэкапы.
+
 ## Ограничения
 
 - Подтверждение email выключено: письма не уходят, восстановление пароля через
