@@ -58,3 +58,6 @@ e2e/.auth/
 # Supabase CLI
 supabase/.temp/
 supabase/.branches/
+
+# Local design explorations (screenshots/prototypes)
+design-lab/

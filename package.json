@@ -55,5 +55,11 @@
     "typescript-eslint": "^8.72.1",
     "vite": "^8.3.5",
     "vitest": "^5.1.0"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rinatwebric/lifeos.git"
+  },
+  "homepage": "https://lifeos-sepia-mu.vercel.app",
+  "license": "MIT"
 }
