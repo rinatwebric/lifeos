@@ -2,7 +2,7 @@ import type { ProposalAction } from "@/lib/aiProposals";
 import { tmpl } from "@/lib/i18n/format";
 import { useIntlLocale, useMessages } from "@/lib/i18n/I18nContext";
 
-import { describeProposalAction } from "./describeAction";
+import { describeProposalAction, describeProposalActionType } from "./describeAction";
 
 interface ProposalActionRowProps {
   action: ProposalAction;
@@ -46,7 +46,7 @@ export function ProposalActionRow({
           {description}
         </span>
         <span className="block text-micro break-words text-muted">
-          {action.type.replaceAll("_", " ")}
+          {describeProposalActionType(action.type, m.assistant)}
         </span>
       </label>
     </li>

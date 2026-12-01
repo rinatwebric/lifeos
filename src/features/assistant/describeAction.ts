@@ -38,6 +38,29 @@ function formatInstant(iso: string, timeZone: string, intl = "en-US"): string {
   }
 }
 
+/** Short, localized kind label shown under an action ("Create task"). */
+export function describeProposalActionType(
+  type: ProposalAction["type"],
+  t: Messages["assistant"],
+): string {
+  switch (type) {
+    case "create_goal":
+      return t.actionTypeCreateGoal;
+    case "create_milestone":
+      return t.actionTypeCreateMilestone;
+    case "complete_milestone":
+      return t.actionTypeCompleteMilestone;
+    case "create_task":
+      return t.actionTypeCreateTask;
+    case "reschedule_task":
+      return t.actionTypeRescheduleTask;
+    case "schedule_blocks":
+      return t.actionTypeScheduleBlocks;
+    case "update_preferences":
+      return t.actionTypeUpdatePreferences;
+  }
+}
+
 export function describeProposalAction(
   action: ProposalAction,
   timeZone: string,

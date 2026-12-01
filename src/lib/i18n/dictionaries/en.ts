@@ -955,6 +955,13 @@ export const en = {
     actionScheduleTask: "Schedule task {id}: {start} – {end}",
     actionUpdatePreferences: "Update preferences",
     actionNoChanges: "Update preferences (no changes)",
+    actionTypeCreateGoal: "Create goal",
+    actionTypeCreateMilestone: "Create milestone",
+    actionTypeCompleteMilestone: "Complete milestone",
+    actionTypeCreateTask: "Create task",
+    actionTypeRescheduleTask: "Reschedule task",
+    actionTypeScheduleBlocks: "Schedule time",
+    actionTypeUpdatePreferences: "Update preferences",
   },
   habits: {
     title: "Habits",

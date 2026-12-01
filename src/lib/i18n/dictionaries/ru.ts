@@ -948,6 +948,13 @@ export const ru: EnMessages = {
     actionScheduleTask: "Запланировать задачу {id}: {start} – {end}",
     actionUpdatePreferences: "Обновить настройки",
     actionNoChanges: "Обновить настройки (без изменений)",
+    actionTypeCreateGoal: "Создать цель",
+    actionTypeCreateMilestone: "Создать этап",
+    actionTypeCompleteMilestone: "Завершить этап",
+    actionTypeCreateTask: "Создать задачу",
+    actionTypeRescheduleTask: "Перенести задачу",
+    actionTypeScheduleBlocks: "Запланировать время",
+    actionTypeUpdatePreferences: "Обновить настройки",
   },
   habits: {
     title: "Привычки",
