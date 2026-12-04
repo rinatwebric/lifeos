@@ -37,7 +37,8 @@ other visitors can edit its data. It can be restored with `node scripts/seed-dem
 - **Analytics:** day/week/month/year by tasks, goals, categories and habits; deterministic
   weekly review.
 - **AI assistant:** chat, strict JSON Schema, 9 tools, review dialog to accept all, accept
-  selected or reject; 50 messages/day.
+  selected or reject; 50 messages/day. The provider is OpenAI-compatible and env-swappable;
+  the demo runs on Groq free-tier GPT-OSS 120B.
 - **UI:** instant EN/RU switching, browser language on sign-in, light/dark theme, mobile-first.
 
 ## Stack
@@ -127,7 +128,8 @@ For real clients, Supabase Pro removes pausing and adds backups.
   the Supabase dashboard. Owner’s decision, not an unnoticed bug.
 - The demo account is shared and mutable; a read-only snapshot is the next step.
 - Supabase free tier sleeps after inactivity, so the first request may be slow.
-- The AI assistant is limited to 50 messages per user per day.
+- The AI assistant is limited to 50 messages per user per day; the demo uses Groq's free
+  tier, so provider limits can briefly return "temporarily unavailable".
 
 ## Docs
 
